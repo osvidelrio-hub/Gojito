@@ -1099,6 +1099,7 @@ tr.click:hover { background: var(--s2); }
           <input id="apiTokIn" type="password" placeholder="Clave privada (GOJITO_TOKEN)" style="width:100%">
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
             <button class="btn xs pri" id="apiSaveBtn" type="button">Conectar y sincronizar</button>
+            <button class="btn xs" id="apiLinkBtn" type="button" hidden>Copiar link para iPhone</button>
             <button class="btn xs" id="apiClearBtn" type="button">Desconectar</button>
             <small id="apiCfgMsg" style="font-size:12px;color:var(--em-2)"></small>
           </div>
@@ -1425,6 +1426,7 @@ function updateDiag(){
   }
   if(dg)dg.textContent=cloud?`Google Sheet: ${gasMeta.sheetName||'Conectado'}${gasMeta.email?' · '+gasMeta.email:(hasRemoteAPI()?' · App PWA':'')}`:'Modo local en este dispositivo (conecta tu Sheet abajo)';
   if(rb){let ok=false;try{ok=hasUserData(parseState(localStorage.getItem(LS_SAFE)))}catch(e){}rb.hidden=!ok}
+  if(typeof updateLinkBtn==='function')updateLinkBtn();
 }
 
 function setSave(txt,mode='wait'){
@@ -1484,7 +1486,9 @@ async function syncFromSheetsIfNewer(manual=false){
   return false;
 }
 
+let lastCloudErr='';
 async function load(){
+  lastCloudErr='';
   try{const th=localStorage.getItem(LS_THEME);if(th==='light'||th==='dark')document.documentElement.dataset.theme=th}catch(e){}
   let l1=null,l2=null;
   try{l1=parseState(localStorage.getItem(LS))}catch(e){}
@@ -1503,26 +1507,45 @@ async function load(){
         else{if(rem)S=rem;else if(bestLocal)S=bestLocal;loaded=true;setSave('Sheet listo','ok')}
       }else throw new Error((res&&res.error)||'Respuesta inválida');
     }catch(e){
+      lastCloudErr=(e&&e.message)?e.message:String(e||'Error de conexión');
+      gasMeta={sheetName:'',email:''};
       if(bestLocal)S=bestLocal;
       loaded=true;setSave('Modo local','warn');
     }
-    renderAll();return;
+    renderAll();if(!$('cfgModal').hidden)renderCfg();return;
   }
   if(bestLocal)S=bestLocal;
   loaded=true;setSave('Copia local','ok');
   renderAll();
 }
 
+function updateLinkBtn(){
+  const b=$('apiLinkBtn');if(!b)return;
+  b.hidden=!(hasRemoteAPI()&&gasMeta.sheetName);
+}
+
 if($('apiSaveBtn'))$('apiSaveBtn').addEventListener('click',async()=>{
   const u=($('apiUrlIn').value||'').trim(),t=($('apiTokIn').value||'').trim(),msg=$('apiCfgMsg');
-  if(!u||!t){if(msg)msg.textContent='Ingresa URL y clave privada';return}
-  setApiCfg(u,t);if(msg)msg.textContent='Probando conexión…';
+  if(!u||!t){if(msg){msg.style.color='var(--am-2)';msg.textContent='Ingresa URL y clave privada'}return}
+  setApiCfg(u,t);if(msg){msg.style.color='var(--ink-2)';msg.textContent='Probando conexión…'}
   await load();
-  if(msg)msg.textContent=gasMeta.sheetName?('Conectado a '+gasMeta.sheetName):'Guardado (verifica despliegue)';
+  updateLinkBtn();
+  if(msg){
+    if(gasMeta.sheetName){msg.style.color='var(--em-2)';msg.textContent='Conectado a '+gasMeta.sheetName+' ✓'}
+    else{msg.style.color='var(--rs-2)';msg.textContent='Error: '+(lastCloudErr||'Verifica URL y GOJITO_TOKEN')}
+  }
+});
+if($('apiLinkBtn'))$('apiLinkBtn').addEventListener('click',async()=>{
+  const c=getApiCfg(),msg=$('apiCfgMsg');
+  if(!c.url||!c.token)return;
+  const b64=btoa(unescape(encodeURIComponent(JSON.stringify(c)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  const link=location.origin+location.pathname+'#connect='+b64;
+  try{await navigator.clipboard.writeText(link);if(msg){msg.style.color='var(--em-2)';msg.textContent='Link privado copiado (ábrelo en Safari de tu iPhone)'}}
+  catch(e){prompt('Copia este link privado y ábrelo en Safari de tu iPhone:',link)}
 });
 if($('apiClearBtn'))$('apiClearBtn').addEventListener('click',()=>{
-  setApiCfg('','');gasMeta={sheetName:'',email:''};setSave('Copia local','ok');
-  if($('apiCfgMsg'))$('apiCfgMsg').textContent='Desconectado';
+  setApiCfg('','');gasMeta={sheetName:'',email:''};lastCloudErr='';setSave('Copia local','ok');updateLinkBtn();
+  const msg=$('apiCfgMsg');if(msg){msg.style.color='var(--ink-2)';msg.textContent='Desconectado'}
 });
 if('serviceWorker' in navigator&&location.protocol==='https:'&&!isGAS()){
   window.addEventListener('load',()=>{navigator.serviceWorker.register('./sw.js').catch(()=>{})});
