@@ -1521,7 +1521,7 @@ async function load(){
 
 function updateLinkBtn(){
   const b=$('apiLinkBtn');if(!b)return;
-  b.hidden=!(hasRemoteAPI()&&gasMeta.sheetName);
+  b.hidden=!hasRemoteAPI();
 }
 
 if($('apiSaveBtn'))$('apiSaveBtn').addEventListener('click',async()=>{
