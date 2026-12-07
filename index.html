@@ -851,9 +851,8 @@ tr.click:hover { background: var(--s2); }
         <i class="sync-dot wait" id="syncDot"></i>
         <span id="saveSt">Conectando…</span>
       </div>
-      <button class="btn sm amb" id="tripLiveBtn" type="button" hidden title="Viaje en curso · Toca para finalizar">● <span id="tripLiveTxt">0m</span> · Fin</button>
       <button class="btn sm pri" id="openEntryBtn" type="button">+ Registrar</button>
-      <a href="#gasolina" data-v="gasolina" class="btn sm icon" title="Control de gasolina y rutas" aria-label="Gasolina y rutas">
+      <a href="#gasolina" data-v="gasolina" class="btn sm icon" title="Control de gasolina y consumo" aria-label="Control de gasolina">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 22V5a2 2 0 012-2h8a2 2 0 012 2v17"/><path d="M3 10h12"/><path d="M15 8h2a2 2 0 012 2v7a2 2 0 002 2v0a1 1 0 001-1V9.5L19 6"/><path d="M2 22h14"/></svg>
       </a>
       <button class="btn sm icon" id="themeBtn" type="button" title="Cambiar tema claro/oscuro" aria-label="Tema">◐</button>
@@ -1027,17 +1026,20 @@ tr.click:hover { background: var(--s2); }
       <div id="patBody" class="stack-v"></div>
     </section>
 
-    <!-- 8. VISTA GASOLINA Y RUTAS (Odómetro, gasto diario y comparador de rutas) -->
+    <!-- 8. VISTA GASOLINA (Consumo semanal, rendimiento por km y comparativa mensual) -->
     <section id="v-gasolina" class="stack-v" hidden>
       <div class="panel-head" style="margin-bottom:0">
         <div>
-          <h1>Gasolina y eficiencia de rutas</h1>
-          <p class="save" style="color:var(--ink-2);margin:2px 0 0">Control de odómetro en cada tanqueo, gasto diario real y comparador de rutas para ahorrar combustible.</p>
+          <h1>Control de gasolina</h1>
+          <p class="save" style="color:var(--ink-2);margin:2px 0 0">Consumo por semana, rendimiento por kilometraje y comparativa del mes frente a tu histórico.</p>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button class="btn sm pri" id="startTripBtn" type="button">▶ Iniciar viaje (Maps)</button>
-          <button class="btn sm" id="newFuelBtn" type="button">+ Tanqueo</button>
-          <button class="btn sm" id="newRouteBtn" type="button">+ Ruta manual</button>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button class="btn sm" data-mon="-1" type="button">‹</button>
+            <b class="num mLab" style="min-width:74px;text-align:center"></b>
+            <button class="btn sm" data-mon="1" type="button">›</button>
+          </div>
+          <button class="btn sm pri" id="newFuelBtn" type="button">+ Registrar tanqueo</button>
         </div>
       </div>
       <div id="gasBody" class="stack-v"></div>
@@ -1069,13 +1071,14 @@ tr.click:hover { background: var(--s2); }
       <label class="f">Fecha<input id="fF" type="date" required></label>
       <label class="f" id="wPer" hidden>Periodo en tarjeta<select id="fPer"></select></label>
       <div class="full row-item" id="wFuel" hidden style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;background:var(--em-bg);border:1px solid rgba(16,185,129,0.26)">
-        <div style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <div style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <b style="font-size:13px;color:var(--em-2)">Datos de tanqueo (Gasolina)</b>
           <small id="fKmHint" style="color:var(--ink-2);font-size:11.5px"></small>
         </div>
         <label class="f">Kilometraje actual (km)<input id="fKm" inputmode="numeric" placeholder="Ej. 45820"></label>
-        <label class="f">Galones (opcional)<input id="fGal" inputmode="decimal" placeholder="Ej. 8,5"></label>
-        <label class="chk" style="grid-column:1/-1"><input type="checkbox" id="fFull" checked> Tanque lleno (mejora la precisión de $/km y km/gal)</label>
+        <label class="f">Galones<input id="fGal" inputmode="decimal" placeholder="Ej. 8,5"></label>
+        <div id="fFuelPrev" style="grid-column:1/-1;font-size:12px;color:var(--em-2);font-weight:600" hidden></div>
+        <label class="chk" style="grid-column:1/-1"><input type="checkbox" id="fFull" checked> Tanque lleno (calcula rendimiento exacto en km/gal)</label>
       </div>
       <label class="f full">Nota opcional<input id="fN" maxlength="60" placeholder="Ej. Éxito, restaurante, recibo…"></label>
       <label class="chk full"><input type="checkbox" id="fH"> Solo historial (entra a estadísticas/mes pero no mueve saldos actuales)</label>
@@ -2691,7 +2694,7 @@ function monthHistDialog(){
   });
 }
 
-/* ---------- 8. Módulo GASOLINA Y RUTAS (Odómetro, $/día, $/km y comparador de rutas) ---------- */
+/* ---------- 8. Módulo GASOLINA (Consumo semanal, rendimiento por km y comparativa mensual) ---------- */
 const isFuelCatId=cid=>{
   if(!cid)return false;
   if(cid==='cg')return true;
@@ -2705,330 +2708,407 @@ function getFuelMovs(){
     .sort((a,b)=>String(a.f||'').localeCompare(String(b.f||''))||((a.ts||0)-(b.ts||0)));
 }
 
-function lastFuelKm(excludeId=''){
-  const list=getFuelMovs().filter(m=>m.id!==excludeId&&m.fuel&&+m.fuel.km>0);
+function lastFuelKm(excludeId='',beforeDate=''){
+  const list=getFuelMovs().filter(m=>{
+    if(m.id===excludeId||!(m.fuel&&+m.fuel.km>0))return false;
+    if(beforeDate&&m.f&&m.f>beforeDate)return false;
+    return true;
+  });
   return list.length?+list[list.length-1].fuel.km:0;
+}
+
+const fmt1=n=>Number(n||0).toFixed(1).replace('.',',');
+function weekStartIso(dateStr){
+  const d=parseD(dateStr);
+  const diff=(d.getDay()+6)%7; // Lunes = 0
+  d.setDate(d.getDate()-diff);
+  return iso(d);
 }
 
 function computeFuel(){
   const raw=getFuelMovs();
   const entries=[];
-  let prev=null,totValKm=0,totDeltaKm=0,totGal=0,totKmGal=0,totSpanDays=0,totSpanVal=0;
+  let prev=null,lastKm=0,lastFullKm=0,accValKm=0,accGalFull=0;
+  let totValKm=0,totDeltaKm=0,totGalEff=0,totKmEff=0,totSpanDays=0,totSpanVal=0,totPriceVal=0,totPriceGal=0;
+  let bestKmGal=0;
 
   for(const m of raw){
+    const val=+m.v||0;
     const km=m.fuel&&+m.fuel.km>0?+m.fuel.km:0;
     const gal=m.fuel&&+m.fuel.gal>0?+m.fuel.gal:0;
     const full=m.fuel?m.fuel.full!==false:true;
-    let deltaKm=0,copKm=0,copDay=0,dDays=0,kmGal=0,fromDate=null;
+    const copGal=gal>0?Math.round(val/gal):0;
+    if(gal>0&&val>0){totPriceVal+=val;totPriceGal+=gal}
+
+    let deltaKm=0,copKm=0,copDay=0,copWeek=0,galWeek=0,dDays=0,kmGal=0,fromDate=null;
 
     if(prev){
       fromDate=prev.f;
       dDays=Math.max(1,Math.round((parseD(m.f)-parseD(prev.f))/864e5));
-      copDay=Math.round((+m.v||0)/dDays);
-      totSpanDays+=dDays;totSpanVal+=(+m.v||0);
-      const pKm=prev.fuel&&+prev.fuel.km>0?+prev.fuel.km:0;
-      if(km>0&&pKm>0&&km>pKm){
-        deltaKm=km-pKm;
-        copKm=Math.round((+m.v||0)/deltaKm);
-        totDeltaKm+=deltaKm;totValKm+=(+m.v||0);
-        if(gal>0&&full){kmGal=Math.round((deltaKm/gal)*10)/10;totGal+=gal;totKmGal+=deltaKm}
-      }
+      copDay=Math.round(val/dDays);
+      copWeek=Math.round(copDay*7);
+      if(gal>0)galWeek=Math.round((gal/dDays)*7*10)/10;
+      totSpanDays+=dDays;totSpanVal+=val;
     }
-    entries.push({m,km,gal,full,deltaKm,copKm,copDay,dDays,kmGal,fromDate});
-    if(km>0||!prev)prev=m;
+
+    accValKm+=val;
+    if(gal>0)accGalFull+=gal;
+
+    if(km>0){
+      if(lastKm>0&&km>lastKm){
+        deltaKm=km-lastKm;
+        copKm=Math.round(accValKm/deltaKm);
+        totDeltaKm+=deltaKm;totValKm+=accValKm;
+        if(full&&lastFullKm>0&&km>lastFullKm&&accGalFull>0){
+          const spanKm=km-lastFullKm;
+          kmGal=Math.round((spanKm/accGalFull)*10)/10;
+          totKmEff+=spanKm;totGalEff+=accGalFull;
+          if(kmGal>bestKmGal)bestKmGal=kmGal;
+        }else if(gal>0){
+          kmGal=Math.round((deltaKm/gal)*10)/10;
+          totKmEff+=deltaKm;totGalEff+=gal;
+          if(kmGal>bestKmGal)bestKmGal=kmGal;
+        }
+      }
+      lastKm=km;
+      accValKm=0;
+      if(full){lastFullKm=km;accGalFull=0}
+    }
+
+    entries.push({m,val,km,gal,full,copGal,deltaKm,copKm,copDay,copWeek,galWeek,dDays,kmGal,fromDate});
+    prev=m;
   }
 
   const avgCopKm=totDeltaKm>0?Math.round(totValKm/totDeltaKm):0;
   const avgCopDay=totSpanDays>0?Math.round(totSpanVal/totSpanDays):0;
-  const avgKmGal=totGal>0?Math.round((totKmGal/totGal)*10)/10:0;
+  const avgKmGal=totGalEff>0?Math.round((totKmEff/totGalEff)*10)/10:0;
+  const avgCopGal=totPriceGal>0?Math.round(totPriceVal/totPriceGal):0;
 
-  const mesEntries=entries.filter(e=>e.m.f&&e.m.f.startsWith(month));
-  const mesSpent=mesEntries.reduce((a,e)=>a+(+e.m.v||0),0);
-  const mesKm=mesEntries.reduce((a,e)=>a+e.deltaKm,0);
-  const [yy,mm]=month.split('-').map(Number);
-  const diasMesTrans=month===curM()?Math.max(1,today().getDate()):dim(yy,mm-1);
-  const mesCopDay=mesSpent>0?Math.round(mesSpent/diasMesTrans):0;
-
-  // Correlacionar rutas diarias con intervalos de tanqueo y calcular conveniencia por ruta
-  const rutas=[...(S.rutas||[])].sort((a,b)=>String(b.f||'').localeCompare(String(a.f||''))||((b.ts||0)-(a.ts||0)));
-  const dayFuelRate=dateStr=>{
-    const hit=entries.find(e=>e.fromDate&&dateStr>=e.fromDate&&dateStr<=e.m.f&&e.copDay>0);
-    return hit?hit.copDay:(avgCopDay||mesCopDay);
-  };
-
-  const byRoute={};
-  rutas.forEach(r=>{
-    const key=(r.ruta||'').trim().toLowerCase();if(!key)return;
-    const g=(byRoute[key]=byRoute[key]||{name:r.ruta.trim(),cnt:0,sumMin:0,sumKm:0,kmCnt:0,sumDayRate:0,dayRateCnt:0,sumSpeed:0,speedCnt:0});
-    g.cnt++;
-    if(+r.min>0)g.sumMin+=+r.min;
-    if(+r.km>0){
-      g.sumKm+=+r.km;g.kmCnt++;
-      if(+r.min>0){g.sumSpeed+=(+r.km/(+r.min/60));g.speedCnt++}
-    }
-    const dr=dayFuelRate(r.f);
-    if(dr>0){g.sumDayRate+=dr;g.dayRateCnt++}
+  // Agregados mensuales
+  const byMonth={};
+  entries.forEach(e=>{
+    const mk=String(e.m.f||'').slice(0,7);if(!mk)return;
+    const g=(byMonth[mk]=byMonth[mk]||{m:mk,spent:0,count:0,gal:0,km:0,kmVal:0,effKm:0,effGal:0,pVal:0,pGal:0});
+    g.spent+=e.val;g.count++;
+    if(e.gal>0){g.gal+=e.gal;g.pVal+=e.val;g.pGal+=e.gal}
+    if(e.deltaKm>0){g.km+=e.deltaKm;g.kmVal+=e.copKm?e.copKm*e.deltaKm:e.val}
+    if(e.kmGal>0&&e.gal>0){g.effKm+=e.deltaKm;g.effGal+=e.gal}
+  });
+  Object.values(byMonth).forEach(g=>{
+    g.gal=Math.round(g.gal*10)/10;
+    g.copKm=g.km>0?Math.round(g.kmVal/g.km):0;
+    g.kmGal=g.effGal>0?Math.round((g.effKm/g.effGal)*10)/10:0;
+    g.copGal=g.pGal>0?Math.round(g.pVal/g.pGal):0;
   });
 
-  const routeStats=Object.values(byRoute).map(g=>{
-    const avgMin=Math.round(g.sumMin/g.cnt);
-    const avgKm=g.kmCnt?Math.round((g.sumKm/g.kmCnt)*10)/10:0;
-    const avgSpeed=g.speedCnt?Math.round((g.sumSpeed/g.speedCnt)*10)/10:0;
-    const avgDayCop=g.dayRateCnt?Math.round(g.sumDayRate/g.dayRateCnt):0;
-    // Factor de tráfico transparente: trancón (<22 km/h) quema ~15% más por km; fluida (>35 km/h) ahorra ~8%
-    const trafFactor=avgSpeed>0?(avgSpeed<22?1.15:(avgSpeed>35?0.92:1.0)):1.0;
-    const estTripCop=(avgKm>0&&avgCopKm>0)?Math.round(avgKm*avgCopKm*trafFactor):0;
-    const scoreCost=estTripCop||avgDayCop||avgMin*100;
-    return{...g,avgMin,avgKm,avgSpeed,avgDayCop,trafFactor,estTripCop,scoreCost};
-  }).sort((a,b)=>a.scoreCost-b.scoreCost);
+  const [yy,mm]=month.split('-').map(Number);
+  const prevMonthKey=iso(new Date(yy,mm-2,1)).slice(0,7);
+  const daysInMonth=dim(yy,mm-1);
+  const isCurMonth=month===curM();
+  const diasMesTrans=isCurMonth?Math.max(1,today().getDate()):daysInMonth;
 
-  return{entries,avgCopKm,avgCopDay,avgKmGal,mesSpent,mesKm,mesCopDay,rutas,routeStats};
+  const curMData=byMonth[month]||{m:month,spent:0,count:0,gal:0,km:0,copKm:0,kmGal:0,copGal:0};
+  const prevMData=byMonth[prevMonthKey]||null;
+
+  // Promedio mensual histórico (meses distintos al seleccionado con consumo)
+  const otherMonths=Object.values(byMonth).filter(g=>g.m!==month&&g.spent>0);
+  const histAvgMonth=otherMonths.length?Math.round(otherMonths.reduce((a,g)=>a+g.spent,0)/otherMonths.length):0;
+  const histWeekAvg=histAvgMonth>0?Math.round(histAvgMonth*7/30.4375):(avgCopDay>0?Math.round(avgCopDay*7):0);
+
+  const mesSpent=curMData.spent;
+  const mesKm=curMData.km;
+  const mesGal=curMData.gal;
+  const mesWeekPace=mesSpent>0?Math.round(mesSpent/Math.max(1,diasMesTrans/7)):0;
+  const projMonthSpent=(isCurMonth&&mesSpent>0)?Math.round((mesSpent/diasMesTrans)*daysInMonth):mesSpent;
+
+  // Consumo agrupado por semana calendario (lunes a domingo)
+  const curWeekKey=weekStartIso(iso(today()));
+  const prevWeekKey=addDays(curWeekKey,-7);
+  const byWeek={};
+  entries.forEach(e=>{
+    if(!e.m.f)return;
+    const wk=weekStartIso(e.m.f);
+    const w=(byWeek[wk]=byWeek[wk]||{start:wk,end:addDays(wk,6),spent:0,count:0,gal:0,km:0,effKm:0,effGal:0});
+    w.spent+=e.val;w.count++;
+    if(e.gal>0)w.gal+=e.gal;
+    if(e.deltaKm>0)w.km+=e.deltaKm;
+    if(e.kmGal>0&&e.gal>0){w.effKm+=e.deltaKm;w.effGal+=e.gal}
+  });
+  if(!byWeek[curWeekKey]){
+    byWeek[curWeekKey]={start:curWeekKey,end:addDays(curWeekKey,6),spent:0,count:0,gal:0,km:0,effKm:0,effGal:0};
+  }
+  const weeks=Object.values(byWeek)
+    .map(w=>({...w,gal:Math.round(w.gal*10)/10,kmGal:w.effGal>0?Math.round((w.effKm/w.effGal)*10)/10:0}))
+    .sort((a,b)=>b.start.localeCompare(a.start));
+  const thisWeek=byWeek[curWeekKey];
+
+  // Últimos 6 meses para gráfica comparativa
+  const months6=[];
+  for(let k=5;k>=0;k--){
+    const mk=iso(new Date(yy,mm-1-k,1)).slice(0,7);
+    months6.push(byMonth[mk]||{m:mk,spent:0,count:0,gal:0,km:0,copKm:0,kmGal:0,copGal:0});
+  }
+
+  return{
+    entries,avgCopKm,avgCopDay,avgKmGal,avgCopGal,bestKmGal,
+    curMData,prevMData,prevMonthKey,histAvgMonth,histWeekAvg,otherMonthsCount:otherMonths.length,
+    mesSpent,mesKm,mesGal,mesWeekPace,projMonthSpent,isCurMonth,diasMesTrans,daysInMonth,
+    weeks,thisWeek,curWeekKey,prevWeekKey,months6
+  };
 }
 
 function renderGasolina(){
   const F=computeFuel();
-  const best=F.routeStats[0]||null,worst=F.routeStats.length>1?F.routeStats[F.routeStats.length-1]:null;
-  let verdictH='';
-  if(best&&worst){
-    const diffTrip=(worst.estTripCop&&best.estTripCop)?(worst.estTripCop-best.estTripCop):0;
-    const diffDay=(worst.avgDayCop&&best.avgDayCop)?(worst.avgDayCop-best.avgDayCop):0;
-    const diffMin=worst.avgMin-best.avgMin;
-    verdictH=`<div class="row-item" style="background:var(--em-bg);border:1px solid rgba(16,185,129,0.3);flex-wrap:wrap">
-      <div>
-        <span class="badge em">Ruta más conveniente para ahorrar combustible</span>
-        <div style="font-size:16px;font-weight:800;margin-top:5px">${esc(best.name)}</div>
-        <small style="color:var(--ink-2)">
-          ${diffTrip>0?`Ahorra aprox. <b class="t-ok">${cop(diffTrip)} por trayecto</b> (~${cop(diffTrip*22)}/mes en 22 días)`:(diffDay>0?`En días con esta ruta gastas <b class="t-ok">${cop(diffDay)} menos/día</b>`:`Menor consumo y mejor fluidez`)}
-          ${diffMin>0?` y <b>${diffMin} min</b> menos`:''} frente a <b>${esc(worst.name)}</b>.
-        </small>
-      </div>
-      ${best.estTripCop?`<b class="num t-ok" style="font-size:18px">~${cop(best.estTripCop)} / viaje</b>`:''}
-    </div>`;
+  const curY=iso(today()).slice(0,4);
+
+  // Diagnóstico del mes: ¿me fue bien o puedo mejorar?
+  let vCls='ice',vBadge='Sin datos aún',vTitle=`Sin tanqueos registrados en ${mLabel(month)}`,vBody='Toca <b>+ Registrar tanqueo</b> indicando fecha, valor, galones y kilometraje para comenzar a evaluar tu mes.';
+  let vRight='';
+
+  if(F.mesSpent>0){
+    const refSpend=F.histAvgMonth||(F.prevMData?F.prevMData.spent:0);
+    const compareVal=F.isCurMonth?F.projMonthSpent:F.mesSpent;
+    const spendDiff=refSpend>0?Math.round(((compareVal-refSpend)/refSpend)*100):null;
+    const effDiff=(F.curMData.kmGal>0&&F.avgKmGal>0)?Math.round(((F.curMData.kmGal-F.avgKmGal)/F.avgKmGal)*100):null;
+    const priceDiff=(F.curMData.copGal>0&&F.avgCopGal>0)?Math.round(((F.curMData.copGal-F.avgCopGal)/F.avgCopGal)*100):null;
+
+    const reasons=[];
+    if(spendDiff!==null){
+      if(spendDiff<=-6)reasons.push(`${F.isCurMonth?'Tu ritmo proyectado va':'Cerraste'} <b class="t-ok">${Math.abs(spendDiff)}% por debajo</b> de tu promedio mensual (${cop(refSpend)}).`);
+      else if(spendDiff>=8)reasons.push(`${F.isCurMonth?'Tu ritmo proyectado va':'Cerraste'} <b class="t-amb">${spendDiff}% por encima</b> de tu promedio mensual (${cop(refSpend)}).`);
+      else reasons.push(`${F.isCurMonth?'Tu ritmo va':'Cerraste'} muy cerca de tu promedio mensual (${cop(refSpend)}).`);
+    }else{
+      reasons.push(`Llevas <b>${cop(F.mesSpent)}</b> en ${F.curMData.count} tanqueo(s) en ${mLabel(month)}. Al acumular más meses verás la comparativa automática.`);
+    }
+
+    if(effDiff!==null){
+      if(effDiff>=4)reasons.push(`Tu rendimiento mejoró a <b class="t-ok">${fmt1(F.curMData.kmGal)} km/gal</b> (+${effDiff}% vs tu promedio de ${fmt1(F.avgKmGal)} km/gal).`);
+      else if(effDiff<=-4)reasons.push(`Tu rendimiento bajó a <b class="t-amb">${fmt1(F.curMData.kmGal)} km/gal</b> (${effDiff}% vs tu promedio de ${fmt1(F.avgKmGal)} km/gal).`);
+      else reasons.push(`Rendimiento estable en <b>${fmt1(F.curMData.kmGal)} km/gal</b>.`);
+    }else if(F.curMData.km===0){
+      reasons.push(`Anota el <b>kilometraje y galones</b> en cada tanqueo para calcular tu rendimiento real en km/gal y $/km.`);
+    }
+
+    if(priceDiff!==null&&Math.abs(priceDiff)>=3){
+      reasons.push(`El galón te salió en <b>${cop(F.curMData.copGal)}/gal</b> (${priceDiff>0?'+':''}${priceDiff}% vs tu promedio histórico).`);
+    }
+
+    const canImprove=(spendDiff!==null&&spendDiff>=8)||(effDiff!==null&&effDiff<=-5);
+    const doingGreat=(spendDiff!==null&&spendDiff<=-6)||(effDiff!==null&&effDiff>=5&&!(spendDiff!==null&&spendDiff>=8));
+
+    if(canImprove){
+      vCls='am';
+      vBadge='Puedes mejorar';
+      vTitle=F.isCurMonth?`Ritmo alto en ${mLabel(month)}`:`${mLabel(month)} por encima de tu histórico`;
+      if(refSpend>0&&compareVal>refSpend){
+        const potSave=compareVal-refSpend;
+        reasons.push(`Si ajustas tu ritmo a <b>${cop(F.histWeekAvg)}/sem</b>, ahorrarías aprox. <b class="t-ok">${cop(potSave)}/mes</b>.`);
+      }
+      if(F.bestKmGal>0&&F.curMData.kmGal>0&&F.bestKmGal>F.curMData.kmGal+1){
+        const extraSave=Math.round(F.mesSpent*(1-F.curMData.kmGal/F.bestKmGal));
+        if(extraSave>5000)reasons.push(`Igualando tu mejor marca (${fmt1(F.bestKmGal)} km/gal) ahorrarías ~<b class="t-ok">${cop(extraSave)}</b>.`);
+      }
+      vRight=`<div style="text-align:right"><b class="num t-amb" style="font-size:18px">${spendDiff!==null?(spendDiff>0?'+':'')+spendDiff+'%':fmt1(F.curMData.kmGal)+' km/gal'}</b><small style="display:block;color:var(--ink-3)">vs promedio</small></div>`;
+    }else if(doingGreat){
+      vCls='em';
+      vBadge=F.isCurMonth?'Vas muy bien':'¡Buen mes!';
+      vTitle=F.isCurMonth?`Buen control de combustible en ${mLabel(month)}`:`¡Te fue bien en ${mLabel(month)}!`;
+      if(refSpend>0&&refSpend>compareVal){
+        reasons.push(`Ahorro estimado de <b class="t-ok">${cop(refSpend-compareVal)}</b> frente a tu promedio mensual.`);
+      }
+      vRight=`<div style="text-align:right"><b class="num t-ok" style="font-size:18px">${spendDiff!==null?(spendDiff>0?'+':'')+spendDiff+'%':fmt1(F.curMData.kmGal)+' km/gal'}</b><small style="display:block;color:var(--ink-3)">vs promedio</small></div>`;
+    }else{
+      vCls='ice';
+      vBadge='En tu promedio';
+      vTitle=`Consumo normal en ${mLabel(month)}`;
+      vRight=refSpend>0?`<div style="text-align:right"><b class="num" style="font-size:18px">${spendDiff>0?'+':''}${spendDiff}%</b><small style="display:block;color:var(--ink-3)">vs promedio</small></div>`:'';
+    }
+    vBody=reasons.join(' ');
   }
 
-  const trip=getActiveTrip();
-  const tripBanner=trip?`
-    <div class="row-item" style="background:var(--am-bg);border:1px solid rgba(245,158,11,0.42);flex-wrap:wrap;padding:14px 16px">
-      <div>
-        <span class="badge am">● Viaje en curso · Cronómetro exacto activo</span>
-        <div style="font-size:16px;font-weight:800;margin-top:5px">${esc(trip.ruta||'Viaje libre (elige la ruta al llegar)')} · <span id="gasTripClock">${fmtElapsed(trip.startTs)}</span></div>
-        <small style="color:var(--ink-2)">Puedes bloquear tu celular o navegar en Google Maps: el tiempo sigue corriendo exacto.</small>
+  const vBg=vCls==='em'?'var(--em-bg)':vCls==='am'?'var(--am-bg)':'var(--ice-bg)';
+  const vBd=vCls==='em'?'rgba(16,185,129,0.32)':vCls==='am'?'rgba(245,158,11,0.36)':'rgba(56,189,248,0.28)';
+
+  const prevDiffTxt=F.prevMData&&F.prevMData.spent>0
+    ?`${cop(F.prevMData.spent)} (${F.mesSpent-F.prevMData.spent>=0?'+':'−'}${cop(Math.abs(F.mesSpent-F.prevMData.spent))})`
+    :'Sin registro';
+
+  // Panel de consumo semanal (últimas 8 semanas)
+  const topWeekVal=Math.max(F.histWeekAvg||1,...F.weeks.slice(0,8).map(w=>w.spent),1);
+  const weeksHtml=F.weeks.slice(0,8).map(w=>{
+    const isThis=w.start===F.curWeekKey,isPrev=w.start===F.prevWeekKey;
+    const tag=isThis?' <span class="badge em">Esta semana</span>':(isPrev?' <span class="badge">Sem. pasada</span>':'');
+    const diffW=(F.histWeekAvg>0&&w.spent>0)?Math.round(((w.spent-F.histWeekAvg)/F.histWeekAvg)*100):null;
+    const barCls=diffW===null?'m-ice':(diffW>12?'m-am':(diffW<=-5?'m-em':'m-ice'));
+    const barPct=Math.min(100,Math.round((w.spent/topWeekVal)*100));
+    const details=[
+      w.count?`${w.count} tanqueo${w.count>1?'s':''}`:'Sin tanqueos',
+      w.gal?`${fmt1(w.gal)} gal`:'',
+      w.km?`${w.km.toLocaleString('es-CO')} km`:'',
+      w.kmGal?`${fmt1(w.kmGal)} km/gal`:''
+    ].filter(Boolean).join(' · ');
+    return `<div style="display:grid;gap:5px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px">
+        <span><b>${fmtD(w.start)} – ${fmtD(w.end)}</b>${tag}</span>
+        <span class="num">${cop(w.spent)}${diffW!==null?` <small class="${diffW>12?'t-amb':(diffW<=-5?'t-ok':'')}" style="font-weight:700">(${diffW>0?'+':''}${diffW}%)</small>`:''}</span>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        ${trip.mapsUrl?`<a class="btn sm" href="${esc(trip.mapsUrl)}" target="_blank" rel="noopener">Abrir Maps</a>`:''}
-        <button class="btn sm pri" type="button" data-fintrip="1">⏹ Finalizar y guardar</button>
-        <button class="btn xs" type="button" data-canceltrip="1" style="color:var(--rs-2)">Descartar</button>
-      </div>
-    </div>`:'';
+      <div class="meter"><i class="${barCls}" style="width:${barPct}%"></i></div>
+      <small style="color:var(--ink-3);font-size:11.5px">${details}</small>
+    </div>`;
+  }).join('');
+
+  // Gráfica comparativa últimos 6 meses
+  const maxM6=Math.max(F.histAvgMonth||1,...F.months6.map(x=>x.spent),1);
+  const m6Html=`
+    <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--ink-2);margin-bottom:4px;flex-wrap:wrap;gap:6px">
+      <span>Promedio histórico: <b class="num" style="color:var(--ink)">${F.histAvgMonth?cop(F.histAvgMonth)+'/mes':'—'}</b></span>
+      <span>${F.avgKmGal?`Rend. prom.: <b class="num" style="color:var(--em-2)">${fmt1(F.avgKmGal)} km/gal</b>`:'Registra km + gal para km/gal'}</span>
+    </div>
+    <div class="trend">${F.months6.map(x=>{
+      const isSel=x.m===month;
+      const hPct=x.spent>0?Math.max(6,Math.round((x.spent/maxM6)*100)):0;
+      const over=F.histAvgMonth>0&&x.spent>F.histAvgMonth*1.08;
+      const barStyle=isSel?(over?'background:var(--am)':'background:var(--em-grad)'):'background:var(--s3)';
+      return `<div class="m">
+        <div class="bars"><i style="height:${hPct}%;width:18px;border-radius:6px 6px 2px 2px;${barStyle}"></i></div>
+        <small style="${isSel?'color:var(--ink);font-weight:700':''}">${MES[+x.m.slice(5)-1]}<br><b class="num ${isSel?(over?'t-amb':'t-ok'):''}">${x.spent?short(x.spent):'—'}</b>${x.kmGal?`<br><span style="font-size:10px;color:var(--ink-3)">${fmt1(x.kmGal)} k/g</span>`:''}</small>
+      </div>`;
+    }).join('')}</div>`;
+
+  // Histórico completo de tanqueadas (más reciente primero)
+  const histRows=[...F.entries].reverse().map(e=>{
+    const fYear=String(e.m.f||'').slice(0,4);
+    const dateLbl=fmtD(e.m.f)+(fYear&&fYear!==curY?` '${fYear.slice(2)}`:'');
+    const isBest=F.bestKmGal>0&&e.kmGal===F.bestKmGal&&F.entries.filter(x=>x.kmGal>0).length>1;
+    const effDiff=(e.kmGal>0&&F.avgKmGal>0)?Math.round(((e.kmGal-F.avgKmGal)/F.avgKmGal)*100):null;
+    const effBadge=isBest
+      ?' <span class="badge em">Mejor ★</span>'
+      :(effDiff!==null&&Math.abs(effDiff)>=3?` <span class="badge ${effDiff>0?'em':'am'}">${effDiff>0?'+':''}${effDiff}%</span>`:'');
+    const kmInfo=e.km
+      ?`<b>${e.km.toLocaleString('es-CO')} km</b>${e.deltaKm?`<br><small style="color:var(--ink-3)">+${e.deltaKm.toLocaleString('es-CO')} km en ${e.dDays}d</small>`:''}`
+      :`<span style="color:var(--ink-3)">Sin km</span>${e.dDays?`<br><small style="color:var(--ink-3)">Tras ${e.dDays}d</small>`:''}`;
+    const galInfo=e.gal
+      ?`<b>${fmt1(e.gal)} gal</b>${e.copGal?`<br><small style="color:var(--ink-3)">${cop(e.copGal)}/gal</small>`:''}`
+      :`<span style="color:var(--ink-3)">—</span>`;
+    const perfInfo=e.kmGal
+      ?`<b>${fmt1(e.kmGal)} km/gal</b>${effBadge}<br><small style="color:var(--ink-3)">${e.copKm?cop(e.copKm)+'/km':''}${e.copWeek?' · '+short(e.copWeek)+'/sem':''}</small>`
+      :(e.copKm?`<b>${cop(e.copKm)}/km</b>${e.copWeek?`<br><small style="color:var(--ink-3)">${short(e.copWeek)}/sem</small>`:''}`:(e.copWeek?`<small style="color:var(--ink-2)">${cop(e.copWeek)}/sem</small>`:'—'));
+    return `<tr class="click" data-editmov="${esc(e.m.id)}">
+      <td style="white-space:nowrap"><b>${dateLbl}</b>${e.m.n?`<br><small style="color:var(--ink-3)">${esc(e.m.n)}</small>`:''}</td>
+      <td>${kmInfo}</td>
+      <td>${galInfo}</td>
+      <td class="hide-s">${perfInfo}</td>
+      <td class="n"><b>${cop(e.val)}</b>${e.kmGal?`<span class="mob-bal">${fmt1(e.kmGal)} km/g${e.copKm?' · '+cop(e.copKm)+'/km':''}</span>`:(e.copWeek?`<span class="mob-bal">${short(e.copWeek)}/sem</span>`:'')}</td>
+    </tr>`;
+  }).join('');
 
   $('gasBody').innerHTML=`
-    ${tripBanner}
     <div class="kpis">
-      <div class="kpi em-hi"><span>Gasto combustible / día</span><b>${F.avgCopDay?cop(F.avgCopDay):(F.mesCopDay?cop(F.mesCopDay):'$0')}</b><small>${F.avgCopDay?'Promedio real entre tanqueos':`Promedio en ${mLabel(month)}`}</small></div>
-      <div class="kpi"><span>Costo real por km</span><b>${F.avgCopKm?cop(F.avgCopKm)+'/km':'—'}</b><small>${F.avgCopKm?'Calculado con tu odómetro':'Registra 2+ tanqueos con km'}</small></div>
-      <div class="kpi"><span>Rendimiento</span><b>${F.avgKmGal?F.avgKmGal+' km/gal':'—'}</b><small>${F.avgKmGal?'Tanques llenos con galones':'Opcional: agrega galones'}</small></div>
-      <div class="kpi"><span>Gasolina en ${mLabel(month)}</span><b>${cop(F.mesSpent)}</b><small>${F.mesKm?F.mesKm.toLocaleString('es-CO')+' km recorridos':'Sin km aún este mes'}</small></div>
+      <div class="kpi em-hi">
+        <span>Consumo semanal</span>
+        <b>${F.thisWeek.spent?cop(F.thisWeek.spent):(F.mesWeekPace?cop(F.mesWeekPace):'$0')}</b>
+        <small>${F.thisWeek.spent?`Esta semana (${F.thisWeek.count} tanqueo${F.thisWeek.count>1?'s':''})`:(F.histWeekAvg?`Prom. histórico: ${cop(F.histWeekAvg)}/sem`:'Sin tanqueos esta semana')}</small>
+      </div>
+      <div class="kpi">
+        <span>Rendimiento</span>
+        <b>${F.avgKmGal?fmt1(F.avgKmGal)+' km/gal':'—'}</b>
+        <small>${F.bestKmGal?`Mejor marca: ${fmt1(F.bestKmGal)} km/gal`:'Anota km y galones en 2+ tanqueos'}</small>
+      </div>
+      <div class="kpi">
+        <span>Costo por km</span>
+        <b>${F.avgCopKm?cop(F.avgCopKm)+'/km':'—'}</b>
+        <small>${F.avgCopGal?`Galón prom.: ${cop(F.avgCopGal)}`:'Calculado con tu odómetro'}</small>
+      </div>
+      <div class="kpi">
+        <span>Gasolina en ${mLabel(month)}</span>
+        <b>${cop(F.mesSpent)}</b>
+        <small>${F.curMData.count} tanqueo${F.curMData.count===1?'':'s'}${F.mesGal?' · '+fmt1(F.mesGal)+' gal':''}${F.mesKm?' · '+F.mesKm.toLocaleString('es-CO')+' km':''}</small>
+      </div>
     </div>
 
-    <!-- Comparador de Rutas -->
+    <!-- Diagnóstico mensual vs histórico -->
     <section class="panel stack-v" style="gap:12px">
-      <div class="panel-head" style="margin:0">
-        <div>
-          <h2>Comparador de rutas diarias</h2>
-          <p class="sub" style="margin:2px 0 0">Conecta la ruta que tomas y tu tiempo conduciendo con tu gasto real en gasolina.</p>
+      <div class="row-item" style="background:${vBg};border:1px solid ${vBd};flex-wrap:wrap;padding:14px 16px">
+        <div style="flex:1;min-width:220px">
+          <span class="badge ${vCls}">${vBadge}</span>
+          <div style="font-size:16px;font-weight:800;margin-top:6px">${vTitle}</div>
+          <p class="save" style="color:var(--ink-2);margin:4px 0 0">${vBody}</p>
         </div>
-        <button class="btn xs pri" type="button" data-newroute="1">+ Registrar ruta hoy</button>
+        ${vRight}
       </div>
-      ${verdictH}
-      ${F.routeStats.length?`<table><thead><tr><th>Ruta</th><th>Viajes</th><th>Tiempo prom.</th><th class="hide-s">Distancia / Vel.</th><th style="text-align:right">Costo est. / viaje</th><th class="hide-s" style="text-align:right">Gasto real $/día</th></tr></thead><tbody>
-        ${F.routeStats.map((r,idx)=>`<tr>
-          <td><b>${esc(r.name)}</b> ${idx===0&&F.routeStats.length>1?'<span class="badge em">Óptima</span>':''}</td>
-          <td>${r.cnt}</td>
-          <td><b>${r.avgMin} min</b></td>
-          <td class="hide-s" style="color:var(--ink-2)">${r.avgKm?`${r.avgKm} km`:'—'}${r.avgSpeed?` · ${r.avgSpeed} km/h`:''}</td>
-          <td class="n ${idx===0&&F.routeStats.length>1?'t-ok':''}">${r.estTripCop?cop(r.estTripCop):'—'}</td>
-          <td class="n hide-s">${r.avgDayCop?cop(r.avgDayCop)+'/d':'—'}</td>
-        </tr>`).join('')}
-      </tbody></table>`:'<p class="empty">Registra las rutas que tomas cada día (ej. "Autopista Norte", "Av. Boyacá") y cuánto duraste conduciendo para comparar cuál te ahorra más combustible.</p>'}
+      <div class="dl">
+        <div><span>Gasto en ${mLabel(month)}${F.isCurMonth&&F.mesSpent>0?`<small>Día ${F.diasMesTrans} de ${F.daysInMonth} · proyección mes: ${cop(F.projMonthSpent)}</small>`:''}</span><b>${cop(F.mesSpent)}</b></div>
+        <div><span>Mes anterior (${mLabel(F.prevMonthKey)})</span><b>${prevDiffTxt}</b></div>
+        <div><span>Promedio mensual histórico<small>${F.otherMonthsCount?`Basado en ${F.otherMonthsCount} mes(es) anteriores`:'Se calcula al tener 2+ meses'}</small></span><b>${F.histAvgMonth?cop(F.histAvgMonth):'—'}</b></div>
+        <div><span>Ritmo semanal (${mLabel(month)} vs histórico)</span><b>${F.mesWeekPace?cop(F.mesWeekPace)+'/sem':'—'}${F.histWeekAvg?` · prom. ${cop(F.histWeekAvg)}`:''}</b></div>
+        ${F.avgKmGal||F.curMData.kmGal?`<div><span>Rendimiento (${mLabel(month)} vs histórico)</span><b>${F.curMData.kmGal?fmt1(F.curMData.kmGal)+' km/gal':'—'}${F.avgKmGal?` · prom. ${fmt1(F.avgKmGal)} km/gal`:''}</b></div>`:''}
+      </div>
     </section>
 
     <div class="cols-2">
-      <!-- Historial de Tanqueos y gasto por día -->
-      <section class="panel">
-        <div class="panel-head">
-          <h2>Tanqueos y gasto diario</h2>
+      <!-- Consumo por semana -->
+      <section class="panel stack-v" style="gap:12px">
+        <div class="panel-head" style="margin:0">
+          <div>
+            <h2>Consumo por semana</h2>
+            <p class="sub" style="margin:2px 0 0">Comparado contra tu promedio semanal${F.histWeekAvg?' ('+cop(F.histWeekAvg)+'/sem)':''}.</p>
+          </div>
           <button class="btn xs" type="button" data-newfuel="1">+ Tanquear</button>
         </div>
-        ${F.entries.length?`<table><thead><tr><th>Fecha</th><th>Odómetro / Δ km</th><th class="hide-s">$/km · $/día</th><th style="text-align:right">Total</th></tr></thead><tbody>
-          ${[...F.entries].reverse().map(e=>{
-            const rutasEnRango=e.fromDate?F.rutas.filter(r=>r.f>=e.fromDate&&r.f<=e.m.f):[];
-            const rutaTag=rutasEnRango.length?` <span class="badge ice">${rutasEnRango.length} ruta${rutasEnRango.length>1?'s':''}</span>`:'';
-            return `<tr class="click" data-editmov="${esc(e.m.id)}">
-              <td style="white-space:nowrap">${fmtD(e.m.f)}</td>
-              <td><b>${e.km?e.km.toLocaleString('es-CO')+' km':'Sin km'}</b>${rutaTag}${e.deltaKm?`<br><small style="color:var(--ink-3)">+${e.deltaKm.toLocaleString('es-CO')} km en ${e.dDays}d${e.kmGal?' · '+e.kmGal+' km/g':''}</small>`:''}</td>
-              <td class="hide-s" style="color:var(--ink-2);font-size:12.5px">${e.copKm?cop(e.copKm)+'/km':'—'}${e.copDay?`<br>${cop(e.copDay)}/día`:''}</td>
-              <td class="n">${cop(e.m.v)}</td>
-            </tr>`;
-          }).join('')}
-        </tbody></table>`:'<p class="empty">Cuando registres un gasto en <b>Gasolina</b>, te pediremos tu kilometraje actual y aquí verás tu gasto diario real.</p>'}
+        <div class="stack-v" style="gap:12px">${weeksHtml}</div>
       </section>
 
-      <!-- Bitácora diaria de rutas -->
-      <section class="panel">
-        <div class="panel-head">
-          <h2>Bitácora de rutas por día</h2>
-          <button class="btn xs" type="button" data-newroute="1">+ Ruta</button>
+      <!-- Comparativa últimos 6 meses -->
+      <section class="panel stack-v" style="gap:12px">
+        <div class="panel-head" style="margin:0">
+          <div>
+            <h2>Comparativa últimos 6 meses</h2>
+            <p class="sub" style="margin:2px 0 0">Evolución de gasto mensual y rendimiento.</p>
+          </div>
         </div>
-        ${F.rutas.length?`<table><thead><tr><th>Fecha</th><th>Ruta</th><th>Duración</th><th style="text-align:right">Dist. / Vel.</th></tr></thead><tbody>
-          ${F.rutas.slice(0,25).map(r=>{
-            const vel=(+r.km>0&&+r.min>0)?Math.round((+r.km/(+r.min/60))*10)/10:0;
-            return `<tr class="click" data-editroute="${esc(r.id)}">
-              <td style="white-space:nowrap">${fmtD(r.f)}</td>
-              <td><b>${esc(r.ruta)}</b>${r.n?`<br><small style="color:var(--ink-3)">${esc(r.n)}</small>`:''}</td>
-              <td><b>${+r.min||0} min</b></td>
-              <td class="n" style="color:var(--ink-2)">${+r.km?r.km+' km':'—'}${vel?`<br><small style="font-weight:500">${vel} km/h</small>`:''}</td>
-            </tr>`;
-          }).join('')}
-        </tbody></table>`:'<p class="empty">Aún no has registrado trayectos diarios.</p>'}
+        ${m6Html}
       </section>
-    </div>`;
-}
-
-function routeDialog(id=null){
-  S.rutas=S.rutas||[];
-  const r=id?S.rutas.find(x=>x.id===id):null;
-  const known=[...new Set(S.rutas.map(x=>x.ruta).filter(Boolean))];
-  openDlg(`<div class="dlgf">
-    <h2 class="full" style="margin:0">${r?'Editar ruta del día':'Registrar ruta del día'}</h2>
-    <p class="save full" style="color:var(--ink-2)">Conecta qué ruta tomaste y cuánto duraste conduciendo para comparar cuál te ahorra más gasolina.</p>
-    <label class="f full">Nombre de la ruta<input name="ruta" required maxlength="50" list="rutasList" value="${esc(r?.ruta||'')}" placeholder="Ej. Autopista Norte / Boyacá / Circunvalar"><datalist id="rutasList">${known.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></label>
-    <label class="f">Fecha<input type="date" name="f" required value="${r?r.f:iso(today())}"></label>
-    <label class="f">Tiempo conduciendo (min)<input name="min" inputmode="numeric" required value="${r?.min||''}" placeholder="Ej. 45"></label>
-    <label class="f">Distancia aprox. (km, opcional)<input name="km" inputmode="decimal" value="${r?.km?String(r.km).replace('.',','):''}" placeholder="Ej. 18,5"></label>
-    <label class="f">Nota de tráfico (opcional)<input name="n" maxlength="60" value="${esc(r?.n||'')}" placeholder="Ej. Trancón fuerte / fluida"></label>
-    <div class="full" style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn pri" type="submit" style="flex:1">Guardar ruta</button>
-      ${r?`<button class="btn" type="button" id="delRouteBtn" style="color:var(--rs-2)">Eliminar</button>`:''}
-      <button class="btn" type="button" data-close>Cancelar</button>
     </div>
-  </div>`,fd=>{
-    const ruta=(fd.get('ruta')||'').trim(),min=num(fd.get('min'));
-    if(!ruta||min<=0)return false;
-    const obj={id:r?.id||('rt_'+uid()),ts:Date.now(),f:fd.get('f')||iso(today()),ruta,min,km:dec(fd.get('km')),n:(fd.get('n')||'').trim()};
-    if(r)Object.assign(r,obj);else S.rutas.push(obj);
-    renderAll();save();toast(r?'Ruta actualizada':'Ruta del día guardada');
-  });
-  $('delRouteBtn')?.addEventListener('click',()=>{
-    S.rutas=S.rutas.filter(x=>x!==r);closeDlg();renderAll();save();toast('Ruta eliminada');
-  });
-}
 
-/* Cronómetro persistente de viaje + apertura de Google Maps (ideal para desvíos/trancones) */
-const LS_TRIP='gojito.activeTrip';
-function getActiveTrip(){try{const raw=localStorage.getItem(LS_TRIP);return raw?JSON.parse(raw):null}catch(e){return null}}
-function setActiveTrip(obj){
-  try{if(obj)localStorage.setItem(LS_TRIP,JSON.stringify(obj));else localStorage.removeItem(LS_TRIP)}catch(e){}
-  syncTripUI();
-}
-function fmtElapsed(startTs){
-  const sec=Math.max(0,Math.floor((Date.now()-startTs)/1000));
-  const h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60),s=sec%60;
-  return h>0?`${h}h ${pad(m)}m`:`${m}m ${pad(s)}s`;
-}
-function syncTripUI(){
-  const trip=getActiveTrip(),btn=$('tripLiveBtn'),txt=$('tripLiveTxt'),clk=$('gasTripClock');
-  if(!btn)return;
-  btn.hidden=!trip;
-  if(trip){
-    const mins=Math.max(1,Math.round((Date.now()-trip.startTs)/60000));
-    if(txt)txt.textContent=mins+'m';
-    if(clk)clk.textContent=fmtElapsed(trip.startTs);
-  }
-}
-setInterval(syncTripUI,5000);
-
-function buildMapsUrl(dest){
-  const d=(dest||'').trim();
-  if(!d)return 'https://www.google.com/maps';
-  if(/^https?:\/\//i.test(d))return d;
-  return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination='+encodeURIComponent(d);
-}
-
-function startTripDialog(){
-  const known=[...new Set((S.rutas||[]).map(x=>x.ruta).filter(Boolean))];
-  openDlg(`<div class="dlgf">
-    <h2 class="full" style="margin:0">▶ Iniciar viaje con Google Maps</h2>
-    <p class="save full" style="color:var(--ink-2)">El cronómetro sigue corriendo exacto aunque bloquees tu celular o cambies de ruta por trancón, lluvia o accidente. Al llegar confirmas la ruta real que tomaste.</p>
-    <label class="f full">Ruta planeada (opcional · puedes cambiarla al llegar)<input name="ruta" maxlength="50" list="tripRutas" placeholder="Dejar vacío o ej. Autopista Norte"><datalist id="tripRutas">${known.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></label>
-    <label class="f full">Destino en Google Maps (opcional)<input name="dest" maxlength="120" placeholder="Ej. Oficina, Centro, o pega un link de Google Maps"></label>
-    <label class="chk full"><input type="checkbox" name="openMaps" checked> Abrir Google Maps automáticamente al iniciar</label>
-    <div class="full" style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn pri" type="submit" style="flex:1">▶ Arrancar viaje</button>
-      <button class="btn" type="button" data-close>Cancelar</button>
-    </div>
-  </div>`,fd=>{
-    const ruta=(fd.get('ruta')||'').trim(),dest=(fd.get('dest')||'').trim(),openM=!!fd.get('openMaps');
-    const mapsUrl=buildMapsUrl(dest);
-    setActiveTrip({startTs:Date.now(),ruta,dest,mapsUrl});
-    renderAll();
-    toast('Viaje iniciado · cronómetro activo');
-    if(openM){try{window.open(mapsUrl,'_blank','noopener')}catch(e){}}
-  });
-}
-
-function finishTripDialog(){
-  const trip=getActiveTrip();if(!trip)return;
-  const elapsedMin=Math.max(1,Math.round((Date.now()-trip.startTs)/60000));
-  const F=computeFuel(),known=[...new Set((S.rutas||[]).map(x=>x.ruta).filter(Boolean))];
-  const matchStat=trip.ruta?F.routeStats.find(r=>r.name.toLowerCase()===trip.ruta.toLowerCase()):null;
-  const conds=['Normal','Desvío por trancón','Lluvia / clima','Accidente en vía'];
-
-  openDlg(`<div class="dlgf">
-    <h2 class="full" style="margin:0">⏹ Finalizar viaje (${elapsedMin} min exactos)</h2>
-    <p class="save full" style="color:var(--ink-2)">Confirma qué ruta tomaste finalmente (si te desviaste, escribe la ruta real) para que el comparador aprenda cuál te ahorra más gasolina.</p>
-    <label class="f full">Ruta real que tomaste<input name="ruta" id="finRutaInp" required maxlength="50" list="finRutas" value="${esc(trip.ruta||'')}" placeholder="Ej. Autopista Norte / Desvío Boyacá"><datalist id="finRutas">${known.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></label>
-    <label class="f">Tiempo exacto (min)<input name="min" inputmode="numeric" required value="${elapsedMin}"></label>
-    <label class="f">Distancia aprox. (km, opcional)<input name="km" inputmode="decimal" value="${matchStat&&matchStat.avgKm?String(matchStat.avgKm).replace('.',','):''}" placeholder="Ej. 17,5"></label>
-    <div class="full">
-      <small style="display:block;color:var(--ink-2);font-weight:600;margin-bottom:6px">Condición del trayecto (1 toque)</small>
-      <div class="seg" id="finCondSeg" style="width:100%">
-        ${conds.map((c,i)=>`<button type="button" data-cond="${esc(c)}" aria-pressed="${i===0}">${esc(c)}</button>`).join('')}
+    <!-- Histórico completo de tanqueadas -->
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Histórico de tanqueadas (${F.entries.length})</h2>
+          <p class="sub" style="margin:2px 0 0">Toca cualquier tanqueo para agregar o corregir kilometraje, galones o valor.</p>
+        </div>
+        <button class="btn xs pri" type="button" data-newfuel="1">+ Tanqueo</button>
       </div>
-      <input type="hidden" name="cond" id="finCondVal" value="Normal">
-    </div>
-    <label class="f full">Nota adicional (opcional)<input name="n" maxlength="60" placeholder="Ej. Salí 10 min antes"></label>
-    <div class="full" style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn pri" type="submit" style="flex:1">Guardar ruta y tiempo</button>
-      <button class="btn" type="button" id="discardTripDlg" style="color:var(--rs-2)">Descartar</button>
-      <button class="btn" type="button" data-close>Seguir midiendo</button>
-    </div>
-  </div>`,fd=>{
-    const ruta=(fd.get('ruta')||'').trim(),min=num(fd.get('min'));
-    if(!ruta||min<=0)return false;
-    const cond=(fd.get('cond')||'').trim(),extra=(fd.get('n')||'').trim();
-    const nota=[cond&&cond!=='Normal'?cond:'',extra].filter(Boolean).join(' · ');
-    S.rutas=S.rutas||[];
-    S.rutas.push({id:'rt_'+uid(),ts:Date.now(),f:iso(today()),ruta,min,km:dec(fd.get('km')),n:nota});
-    setActiveTrip(null);
-    renderAll();save();toast(`Viaje guardado: ${ruta} (${min} min)`);
-  });
-
-  $('finCondSeg')?.addEventListener('click',e=>{
-    const b=e.target.closest('[data-cond]');if(!b)return;
-    $('finCondVal').value=b.dataset.cond;
-    $('finCondSeg').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
-  });
-  $('discardTripDlg')?.addEventListener('click',()=>{setActiveTrip(null);closeDlg();renderAll();toast('Viaje descartado')});
+      ${F.entries.length?`<div style="overflow-x:auto"><table><thead><tr><th>Fecha</th><th>Kilometraje</th><th>Galones</th><th class="hide-s">Rendimiento vs prom.</th><th style="text-align:right">Total</th></tr></thead><tbody>${histRows}</tbody></table></div>`:'<p class="empty">Registra tu primer tanqueo con fecha, precio, galones y kilometraje para ver tu consumo semanal y comparativa mensual.</p>'}
+    </section>`;
 }
 
 /* ---------- Modal de Registro de Movimiento + Ajustes + Navegación ---------- */
+function updateFuelPreview(){
+  const prevEl=$('fFuelPrev');if(!prevEl)return;
+  if($('wFuel').hidden){prevEl.hidden=true;return}
+  const v=num($('fV').value),km=num($('fKm').value),gal=dec($('fGal').value);
+  const prevKm=lastFuelKm(editId||'',$('fF').value||'');
+  const parts=[];
+  if(v>0&&gal>0)parts.push(`Precio: ${cop(Math.round(v/gal))}/gal`);
+  if(km>0&&prevKm>0&&km>prevKm){
+    const dKm=km-prevKm;
+    parts.push(`+${dKm.toLocaleString('es-CO')} km`);
+    if(gal>0)parts.push(`${fmt1(dKm/gal)} km/gal`);
+    if(v>0)parts.push(`${cop(Math.round(v/dKm))}/km`);
+  }
+  prevEl.textContent=parts.join(' · ');
+  prevEl.hidden=!parts.length;
+}
+
 function syncFuelBox(){
   const show=kind==='gasto'&&isFuelCatId($('fC').value);
   $('wFuel').hidden=!show;
   if(show){
-    const prevKm=lastFuelKm(editId||'');
+    const prevKm=lastFuelKm(editId||'',$('fF').value||'');
     $('fKmHint').textContent=prevKm?`Último: ${prevKm.toLocaleString('es-CO')} km`:'Primer registro de odómetro';
-    if(prevKm&&!$('fKm').placeholder.includes(String(prevKm)))$('fKm').placeholder=`Mayor a ${prevKm}`;
+    $('fKm').placeholder=prevKm?`Mayor a ${prevKm}`:'Ej. 45820';
+    updateFuelPreview();
   }
 }
 
@@ -3071,7 +3151,7 @@ function openEntryModal(k='gasto',presetAcc='',presetCat=''){
   editId=null;kind=k;$('hEntry').textContent=presetCat==='cg'?'Registrar tanqueo de gasolina':'Registrar movimiento';
   $('fV').value='';$('fN').value='';$('fP').value='';$('fF').value=iso(today());$('fH').checked=false;
   $('fKm').value='';$('fGal').value='';$('fFull').checked=true;
-  $('fSubmit').textContent='Guardar movimiento';$('fDel').hidden=true;
+  $('fSubmit').textContent=presetCat==='cg'?'Guardar tanqueo':'Guardar movimiento';$('fDel').hidden=true;
   fillEntryForm('');
   if(presetCat&&[...$('fC').options].some(o=>o.value===presetCat))$('fC').value=presetCat;
   if(presetAcc&&[...$('fO').options].some(o=>o.value===presetAcc))$('fO').value=presetAcc;
@@ -3083,7 +3163,7 @@ function openEntryModal(k='gasto',presetAcc='',presetCat=''){
 function openEntryEdit(id){
   const x=S.mov.find(m=>m.id===id);if(!x)return;
   if(x.k==='reemb'){reembDialog(x.ref);return}
-  editId=id;kind=x.k;$('hEntry').textContent='Editar movimiento';
+  editId=id;kind=x.k;$('hEntry').textContent=isFuelCatId(x.c)?'Editar tanqueo de gasolina':'Editar movimiento';
   $('fF').value=x.f;$('fV').value=cop(x.v);$('fN').value=x.n||'';$('fP').value=x.p||'';$('fH').checked=!!x.h;
   $('fKm').value=x.fuel?.km?String(x.fuel.km):'';$('fGal').value=x.fuel?.gal?String(x.fuel.gal).replace('.',','):'';$('fFull').checked=x.fuel?x.fuel.full!==false:true;
   fillEntryForm(x.per||'');
@@ -3100,7 +3180,9 @@ $('entryKindSeg').addEventListener('click',e=>{const b=e.target.closest('button'
 $('fC').addEventListener('change',syncFuelBox);
 $('fO').addEventListener('change',()=>fillEntryForm($('fPer').value));
 $('fF').addEventListener('change',()=>{if(!editId&&$('fF').value&&$('fF').value.slice(0,7)<curM())$('fH').checked=true;fillEntryForm($('fPer').value)});
-$('fV').addEventListener('blur',()=>{const v=num($('fV').value);if(v)$('fV').value=cop(v)});
+$('fV').addEventListener('blur',()=>{const v=num($('fV').value);if(v)$('fV').value=cop(v);updateFuelPreview()});
+['fV','fKm','fGal'].forEach(id=>$(id).addEventListener('input',updateFuelPreview));
+$('fFull').addEventListener('change',updateFuelPreview);
 
 $('entryForm').addEventListener('submit',e=>{
   e.preventDefault();const v=num($('fV').value);if(!v){$('fV').focus();return}
@@ -3243,11 +3325,6 @@ document.addEventListener('click',e=>{
   if(e.target.id==='editMetaBtn'){metaDialog();return}
   if(e.target.id==='loadMonthBtn'){monthHistDialog();return}
   if(e.target.id==='newFuelBtn'||e.target.closest('[data-newfuel]')){openEntryModal('gasto','','cg');return}
-  if(e.target.id==='newRouteBtn'||e.target.closest('[data-newroute]')){routeDialog(null);return}
-  if(e.target.closest('#startTripBtn')){startTripDialog();return}
-  if(e.target.closest('#tripLiveBtn,[data-fintrip]')){finishTripDialog();return}
-  if(e.target.closest('[data-canceltrip]')){setActiveTrip(null);renderAll();toast('Viaje descartado');return}
-  const er=e.target.closest('[data-editroute]');if(er){routeDialog(er.dataset.editroute);return}
   const ac=e.target.closest('[data-ac]');if(ac){acId=ac.dataset.ac;renderAll();return}
   const acs=e.target.closest('[data-acscope]');if(acs){acScope=acs.dataset.acscope;renderAll();return}
   const acn=e.target.closest('[data-acnew]');if(acn){openEntryModal(acn.dataset.acnew,acId);return}
@@ -3284,7 +3361,8 @@ document.addEventListener('keydown',e=>{
 });
 
 window.addEventListener('hashchange',()=>setView());
-setView();load();syncTripUI();
+try{localStorage.removeItem('gojito.activeTrip')}catch(e){}
+setView();load();
 })();
 </script>
 </body>
