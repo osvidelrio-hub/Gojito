@@ -1589,11 +1589,12 @@ const addMonths=k=>{const d=today();d.setDate(1);d.setMonth(d.getMonth()+k);retu
 
 function expectedCuotasRef(t,periodObj){
   if(!t||!periodObj)return[];
-  return S.deudas.filter(d=>d.card===t.id&&+d.saldo>0&&(+d.cuota>0||+d.capf>0)).map(d=>{
+  return S.deudas.filter(d=>d.card===t.id&&+d.saldo>0&&(+d.cuota>0||+d.capf>0||+d.rest>0)).map(d=>{
     const already=S.mov.some(m=>!m.h&&m.o===t.id&&m.k==='gasto'&&m.debt===d.id&&resolvePeriodForMov(t,m,false).id===periodObj.id);
     if(already)return null;
     const intEst=Math.round(d.saldo*im(d));
-    const capEst=Math.round(Math.min(d.saldo,+d.capf>0?+d.capf:Math.max(0,(+d.cuota||0)-intEst)));
+    const baseCap=+d.capf>0?+d.capf:(+d.cuota>0?Math.max(0,(+d.cuota||0)-intEst):(+d.rest>0?d.saldo/+d.rest:0));
+    const capEst=Math.round(Math.min(d.saldo,baseCap));
     return{debt:d.id,n:d.n,cap:capEst,int:intEst,tot:capEst+intEst};
   }).filter(Boolean);
 }
@@ -1640,10 +1641,14 @@ function compute(){
     const sts=allSts.filter(s=>s.rest>0.5);
     const billedSts=sts.filter(s=>s.billed),openSts=sts.filter(s=>!s.billed);
     const curOpenP=allSts.find(s=>!s.billed&&tIso>=s.inicio&&tIso<=s.corte)||allSts.find(s=>!s.billed)||null;
-    const billedDebt=billedSts.reduce((a,s)=>a+s.rest,0),nextCycleDebt=openSts.reduce((a,s)=>a+s.rest,0);
+    const openCuotasRefs=curOpenP?expectedCuotasRef(t,curOpenP):[];
+    const openCuotasTot=openCuotasRefs.reduce((a,r)=>a+r.tot,0);
+    const billedDebt=billedSts.reduce((a,s)=>a+s.rest,0);
+    const nextCyclePurchases=openSts.reduce((a,s)=>a+s.rest,0);
+    const nextCycleDebt=nextCyclePurchases+openCuotasTot;
     const raw=allSts.reduce((a,s)=>a+s.rest,0)-credit;
     return{
-      t,allSts,sts,billedSts,openSts,curOpenP,credit,billedDebt,nextCycleDebt,
+      t,allSts,sts,billedSts,openSts,curOpenP,credit,billedDebt,nextCyclePurchases,openCuotasRefs,openCuotasTot,nextCycleDebt,
       nextBilledDue:billedSts[0]?.due||null,nextBilledId:billedSts[0]?.id||null,
       nextCycleClose:openSts[0]?.close||curOpenP?.close||null,nextCycleDue:openSts[0]?.due||curOpenP?.due||null,
       raw,debt:Math.max(0,raw)
@@ -1653,7 +1658,10 @@ function compute(){
   const isAh=id=>!!(S.cuentas.find(a=>a.id===id)||{}).ah;
   const cash=Object.entries(bal).filter(([id])=>!isAh(id)).reduce((a,[,b])=>a+b,0);
   const ahorro=Object.entries(bal).filter(([id])=>isAh(id)).reduce((a,[,b])=>a+b,0);
-  const debt=cards.reduce((a,c)=>a+c.debt,0),billedDebt=cards.reduce((a,c)=>a+c.billedDebt,0),nextCycleDebt=cards.reduce((a,c)=>a+c.nextCycleDebt,0);
+  const debt=cards.reduce((a,c)=>a+c.debt,0),billedDebt=cards.reduce((a,c)=>a+c.billedDebt,0);
+  const nextCyclePurchases=cards.reduce((a,c)=>a+c.nextCyclePurchases,0);
+  const nextCycleCuotas=cards.reduce((a,c)=>a+c.openCuotasTot,0);
+  const nextCycleDebt=cards.reduce((a,c)=>a+c.nextCycleDebt,0);
   const teDeben=S.mov.filter(m=>m.k==='presta').reduce((a,m)=>a+Math.max(0,owed(m)),0);
 
   let nextBilledDue=null,nextCycleClose=null,nextCycleDue=null,firstBilledCard=null;
@@ -1661,7 +1669,7 @@ function compute(){
     if(c.nextBilledDue&&(!nextBilledDue||c.nextBilledDue<nextBilledDue)){nextBilledDue=c.nextBilledDue;firstBilledCard=c}
     if(c.nextCycleDue&&(!nextCycleDue||c.nextCycleDue<nextCycleDue)){nextCycleDue=c.nextCycleDue;nextCycleClose=c.nextCycleClose}
   });
-  return{bal,cards,cash,ahorro,teDeben,debt,billedDebt,nextCycleDebt,diffP1:cash-billedDebt,excedenteP1:Math.max(0,cash-billedDebt),nextBilledDue,nextCycleClose,nextCycleDue,firstBilledCard};
+  return{bal,cards,cash,ahorro,teDeben,debt,billedDebt,nextCyclePurchases,nextCycleCuotas,nextCycleDebt,diffP1:cash-billedDebt,excedenteP1:Math.max(0,cash-billedDebt),nextBilledDue,nextCycleClose,nextCycleDue,firstBilledCard};
 }
 
 /* Motor de las 3 Bolsas por mes calendario */
@@ -1800,11 +1808,11 @@ function renderHome(R){
           <div>
             <span class="eyebrow ice"><i></i>Periodo 2 · Acumulado en curso (informativo)</span>
             <div class="p-big">${cop(p2)}</div>
-            <p class="p-meta">Cierra <b>${corteP2}</b> · Paga <b>${dueP2}</b> · Excedente tras Periodo 1: <b>${cop(excP1)}</b></p>
+            <p class="p-meta">Cierra <b>${corteP2}</b> · Paga <b>${dueP2}</b>${R.nextCycleCuotas>0?` · Compras <b>${cop(R.nextCyclePurchases)}</b> + Cuotas diferidas est. <b>${cop(R.nextCycleCuotas)}</b>`:''} · Excedente tras Periodo 1: <b>${cop(excP1)}</b></p>
           </div>
           <div>
             <div class="meter"><i class="m-em" style="width:${p2Cov}%"></i><i class="m-ice" style="width:${Math.max(0,100-p2Cov)}%"></i></div>
-            <small style="display:block;margin-top:6px;font-size:11.5px;color:var(--ink-3)">${p2<=0?'Sin compras registradas después del último corte.':(excP1>=p2?'Ya cubierto con tu excedente operativo actual.':`Informativo para ${dueP2}: no se mezcla con el Periodo 1.`)}</small>
+            <small style="display:block;margin-top:6px;font-size:11.5px;color:var(--ink-3)">${p2<=0?'Sin compras ni cuotas registradas para el próximo corte.':(excP1>=p2?'Ya cubierto con tu excedente operativo actual.':`Informativo para ${dueP2}: incluye compras y próximas cuotas diferidas.`)}</small>
           </div>
         </div>
       </div>
@@ -1840,7 +1848,7 @@ function renderHome(R){
         <div class="wslot">
           <small>Periodo 2 · En curso</small>
           <b>${cop(c.nextCycleDebt)}</b>
-          <small>${c.curOpenP?'Corta '+fmtD(c.curOpenP.corte):'Abierto'}</small>
+          <small>${c.curOpenP?'Corta '+fmtD(c.curOpenP.corte):'Abierto'}${c.openCuotasTot>0?' · incl. '+short(c.openCuotasTot)+' cuotas':''}</small>
         </div>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
@@ -2177,6 +2185,8 @@ function renderTarjetas(R){
 
   const stCard=st=>{
     const refs=expectedCuotasRef(t,st),dd=days(st.due);
+    const isCurOpen=!st.billed&&c.curOpenP&&st.id===c.curOpenP.id;
+    const refsTot=refs.reduce((a,r)=>a+r.tot,0);
     return `<section class="panel">
       <div class="panel-head">
         <div>
@@ -2190,10 +2200,11 @@ function renderTarjetas(R){
       </div>
       <div class="dl">
         ${st.items.map(m=>`<div><span><b>${esc(m.k==='saldo'?'Saldo anterior':m.k==='presta'?'Prestado a '+m.p:catOf(m.c).n)}</b> ${m.k!=='saldo'?`<button class="btn xs" type="button" data-mper="${esc(m.id)}">⇄ Corte</button>`:''}<small>${fmtD(m.f)}${m.per?' · corte manual':''}${m.n?' · '+esc(m.n):''}</small></span><b>${cop(m.v)}</b></div>`).join('')||'<div><span style="color:var(--ink-3)">Sin compras registradas en este corte</span><b>$0</b></div>'}
-        <div class="t"><span>Total cargado en este corte</span><b>${cop(st.tot)}</b></div>
+        <div class="t"><span>${isCurOpen&&refs.length?'Subtotal compras en este corte':'Total cargado en este corte'}</span><b>${cop(st.tot)}</b></div>
         ${st.ap.map(a=>`<div><span class="t-ok">Pago aplicado desde ${esc(nameOf(a.p.o))}<small>${fmtD(a.p.f)}</small></span><b class="t-ok">−${cop(a.u)}</b></div>`).join('')}
         ${st.ap.length?`<div class="t"><span>Saldo pendiente por pagar${st.billed&&st.rest>0.5?` (${dd<0?'vencido':'en '+dd+'d'})`:''}</span><b>${cop(st.rest)}</b></div>`:''}
-        ${refs.map(r=>`<div><span style="color:var(--ink-3);font-style:italic">Referencia visual: cuota ${esc(r.n)} (no sumada hasta registrar extracto)<small>Capital est. ${cop(r.cap)} + Interés est. ${cop(r.int)}</small></span><b style="color:var(--ink-3)">≈ ${cop(r.tot)}</b></div>`).join('')}
+        ${refs.map(r=>`<div><span style="color:var(--ink-2)"><b>Próxima cuota · ${esc(r.n)}</b> <span class="badge ice">estimada</span><small>Capital est. ${cop(r.cap)} + Interés est. ${cop(r.int)}${isCurOpen?' · incluida en Periodo 2':' · confirmar al registrar extracto'}</small></span><b>≈ ${cop(r.tot)}</b></div>`).join('')}
+        ${isCurOpen&&refs.length?`<div class="t"><span>Total acumulado estimado en curso (compras + ${refs.length} cuotas)</span><b>${cop(st.rest+refsTot)}</b></div>`:''}
       </div>
     </section>`;
   };
@@ -2204,7 +2215,7 @@ function renderTarjetas(R){
   $('tdBody').innerHTML=`
     <div class="kpis">
       <div class="kpi"><span>Periodo 1 · Por pagar</span><b class="${c.billedDebt>0?'t-amb':'t-ok'}">${cop(c.billedDebt)}</b><small>${c.billedSts[0]?'Vence '+fmtD(c.billedSts[0].pago):'Al día ($0)'}</small></div>
-      <div class="kpi"><span>Periodo 2 · En curso</span><b>${cop(c.nextCycleDebt)}</b><small>${c.curOpenP?'Corta '+fmtD(c.curOpenP.corte):'Abierto'}</small></div>
+      <div class="kpi"><span>Periodo 2 · En curso</span><b>${cop(c.nextCycleDebt)}</b><small>${c.curOpenP?'Corta '+fmtD(c.curOpenP.corte):'Abierto'}${c.openCuotasTot>0?' · incl. '+short(c.openCuotasTot)+' cuotas':''}</small></div>
       <div class="kpi"><span>Diferido en deudas</span><b>${cop(dif)}</b><small>${difs.length} deuda(s) en tarjeta</small></div>
       <div class="kpi em-hi"><span>Cupo disponible real</span><b>${cop(disp)}</b><small>De ${cop(cupo)} totales</small></div>
     </div>
