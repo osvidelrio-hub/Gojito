@@ -1767,11 +1767,22 @@ $('tUndo').addEventListener('click',()=>{if(undo){undo();undo=null;renderAll();s
 function renderHome(R){
   document.querySelectorAll('.mLab').forEach(el=>el.textContent=mLabel(month));
   const p1=R.billedDebt,p2=R.nextCycleDebt,cash=R.cash,diffP1=R.diffP1,excP1=R.excedenteP1;
+  const totalDue=p1+p2,realBal=cash-totalDue;
   const dueP1=R.nextBilledDue?fmtD(R.nextBilledDue):'próx. fecha';
   const corteP2=R.nextCycleClose?fmtD(R.nextCycleClose):'próx. corte';
   const dueP2=R.nextCycleDue?fmtD(R.nextCycleDue):'mes siguiente';
   const p1Cov=p1>0?Math.min(100,Math.max(0,cash)/p1*100):(cash>0?100:0);
   const p2Cov=p2>0?Math.min(100,excP1/p2*100):(excP1>0?100:0);
+  const realStrip=totalDue>0?`
+      <div class="row-item" style="background:${realBal<0?'var(--rs-bg)':'var(--em-bg)'};border:1px solid ${realBal<0?'rgba(244,63,94,0.34)':'rgba(16,185,129,0.28)'};padding:11px 14px;flex-wrap:wrap">
+        <div style="min-width:200px;flex:1">
+          <span class="badge ${realBal<0?'rs':'em'}">${realBal<0?'Faltante real (P1 + P2)':'Libre real tras P1 + P2'}</span>
+          <small style="display:block;margin-top:4px;color:var(--ink-2);font-size:12px">${realBal<0
+            ?`Disponible hoy (${cop(cash)}) − Total tarjetas (${cop(totalDue)}) · requiere próximos ingresos antes del <b>${dueP2}</b>`
+            :`Disponible hoy (${cop(cash)}) − Total tarjetas (${cop(totalDue)}) · 100% respaldado hoy en banco`}</small>
+        </div>
+        <b class="num ${realBal<0?'t-rs':'t-ok'}" style="font-size:18px">${realBal<0?cop(realBal):'+'+cop(realBal)}</b>
+      </div>`:'';
 
   $('heroArea').innerHTML=`
     <div class="hero-shell">
@@ -1806,16 +1817,17 @@ function renderHome(R){
 
         <div class="p-card p2">
           <div>
-            <span class="eyebrow ice"><i></i>Periodo 2 · Acumulado en curso (informativo)</span>
+            <span class="eyebrow ${p2>0&&excP1<p2?'amb':'ice'}"><i></i>Periodo 2 · Acumulado en curso</span>
             <div class="p-big">${cop(p2)}</div>
             <p class="p-meta">Cierra <b>${corteP2}</b> · Paga <b>${dueP2}</b>${R.nextCycleCuotas>0?` · Compras <b>${cop(R.nextCyclePurchases)}</b> + Cuotas diferidas est. <b>${cop(R.nextCycleCuotas)}</b>`:''} · Excedente tras Periodo 1: <b>${cop(excP1)}</b></p>
           </div>
           <div>
-            <div class="meter"><i class="m-em" style="width:${p2Cov}%"></i><i class="m-ice" style="width:${Math.max(0,100-p2Cov)}%"></i></div>
-            <small style="display:block;margin-top:6px;font-size:11.5px;color:var(--ink-3)">${p2<=0?'Sin compras ni cuotas registradas para el próximo corte.':(excP1>=p2?'Ya cubierto con tu excedente operativo actual.':`Informativo para ${dueP2}: incluye compras y próximas cuotas diferidas.`)}</small>
+            <div class="meter"><i class="m-em" style="width:${p2Cov}%"></i><i class="${excP1<p2?'m-am':'m-ice'}" style="width:${Math.max(0,100-p2Cov)}%"></i></div>
+            <small style="display:block;margin-top:6px;font-size:11.5px;color:var(--ink-3)">${p2<=0?'Sin compras ni cuotas registradas para el próximo corte.':(excP1>=p2?'Ya cubierto 100% con tu excedente operativo actual.':`Faltan <b class="t-rs">${cop(p2-excP1)}</b> para cubrir el pago del ${dueP2} (compras + cuotas diferidas).`)}</small>
           </div>
         </div>
       </div>
+      ${realStrip}
 
       <div class="qstrip">
         <button type="button" class="q-pri" data-qk="gasto">+ Gasto</button>
