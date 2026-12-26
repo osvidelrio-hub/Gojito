@@ -1,4 +1,4 @@
-const CACHE = 'gojito-pwa-v5-8';
+const CACHE = 'gojito-pwa-v5-9';
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {

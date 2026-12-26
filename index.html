@@ -1664,12 +1664,31 @@ function compute(){
   const nextCycleDebt=cards.reduce((a,c)=>a+c.nextCycleDebt,0);
   const teDeben=S.mov.filter(m=>m.k==='presta').reduce((a,m)=>a+Math.max(0,owed(m)),0);
 
+  const p1Map={},p2Map={};
+  const addBucket=(map,pagoIso,amt,cardName)=>{
+    if(!pagoIso||amt<=0.5)return;
+    const b=(map[pagoIso]=map[pagoIso]||{pago:pagoIso,due:parseD(pagoIso),tot:0,cards:[]});
+    b.tot+=amt;
+    if(cardName&&!b.cards.includes(cardName))b.cards.push(cardName);
+  };
+  cards.forEach(c=>{
+    c.billedSts.forEach(st=>addBucket(p1Map,st.pago,st.rest,c.t.n));
+    c.openSts.forEach(st=>addBucket(p2Map,st.pago,st.rest,c.t.n));
+    if(c.curOpenP&&c.openCuotasTot>0)addBucket(p2Map,c.curOpenP.pago,c.openCuotasTot,c.t.n);
+  });
+  const p1ByDue=Object.values(p1Map).sort((a,b)=>a.pago.localeCompare(b.pago));
+  const p2ByDue=Object.values(p2Map).sort((a,b)=>a.pago.localeCompare(b.pago));
+
   let nextBilledDue=null,nextCycleClose=null,nextCycleDue=null,firstBilledCard=null;
+  const activeOpenCards=cards.filter(c=>c.nextCycleDebt>0.5);
+  const openDatePool=activeOpenCards.length?activeOpenCards:cards;
   cards.forEach(c=>{
     if(c.nextBilledDue&&(!nextBilledDue||c.nextBilledDue<nextBilledDue)){nextBilledDue=c.nextBilledDue;firstBilledCard=c}
+  });
+  openDatePool.forEach(c=>{
     if(c.nextCycleDue&&(!nextCycleDue||c.nextCycleDue<nextCycleDue)){nextCycleDue=c.nextCycleDue;nextCycleClose=c.nextCycleClose}
   });
-  return{bal,cards,cash,ahorro,teDeben,debt,billedDebt,nextCyclePurchases,nextCycleCuotas,nextCycleDebt,diffP1:cash-billedDebt,excedenteP1:Math.max(0,cash-billedDebt),nextBilledDue,nextCycleClose,nextCycleDue,firstBilledCard};
+  return{bal,cards,cash,ahorro,teDeben,debt,billedDebt,nextCyclePurchases,nextCycleCuotas,nextCycleDebt,p1ByDue,p2ByDue,diffP1:cash-billedDebt,excedenteP1:Math.max(0,cash-billedDebt),nextBilledDue,nextCycleClose,nextCycleDue,firstBilledCard};
 }
 
 /* Motor de las 3 Bolsas por mes calendario */
@@ -1773,13 +1792,19 @@ function renderHome(R){
   const dueP2=R.nextCycleDue?fmtD(R.nextCycleDue):'mes siguiente';
   const p1Cov=p1>0?Math.min(100,Math.max(0,cash)/p1*100):(cash>0?100:0);
   const p2Cov=p2>0?Math.min(100,excP1/p2*100):(excP1>0?100:0);
+  const p1Split=R.p1ByDue.length>1?`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${R.p1ByDue.map(b=>`<span class="badge am">${fmtD(b.pago)}: ${cop(b.tot)}</span>`).join('')}</div>`:'';
+  const p2Split=R.p2ByDue.length>1?`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${R.p2ByDue.map(b=>`<span class="badge ice">Paga ${fmtD(b.pago)}: ${cop(b.tot)}</span>`).join('')}</div>`:'';
+  const allDueMap={};
+  [...R.p1ByDue,...R.p2ByDue].forEach(b=>{allDueMap[b.pago]=(allDueMap[b.pago]||0)+b.tot});
+  const allDueList=Object.entries(allDueMap).sort((a,b)=>a[0].localeCompare(b[0]));
+  const allDueTxt=allDueList.length>1?` · Por fecha: ${allDueList.map(([d,v])=>`<b>${fmtD(d)}</b> (${cop(v)})`).join(' + ')}`:'';
   const realStrip=totalDue>0?`
       <div class="row-item" style="background:${realBal<0?'var(--rs-bg)':'var(--em-bg)'};border:1px solid ${realBal<0?'rgba(244,63,94,0.34)':'rgba(16,185,129,0.28)'};padding:11px 14px;flex-wrap:wrap">
         <div style="min-width:200px;flex:1">
           <span class="badge ${realBal<0?'rs':'em'}">${realBal<0?'Faltante real (P1 + P2)':'Libre real tras P1 + P2'}</span>
           <small style="display:block;margin-top:4px;color:var(--ink-2);font-size:12px">${realBal<0
-            ?`Disponible hoy (${cop(cash)}) − Total tarjetas (${cop(totalDue)}) · requiere próximos ingresos antes del <b>${dueP2}</b>`
-            :`Disponible hoy (${cop(cash)}) − Total tarjetas (${cop(totalDue)}) · 100% respaldado hoy en banco`}</small>
+            ?`Disponible hoy (${cop(cash)}) − Total tarjetas (${cop(totalDue)})${allDueTxt}`
+            :`Disponible hoy (${cop(cash)}) − Total tarjetas (${cop(totalDue)}) · 100% respaldado hoy en banco${allDueTxt}`}</small>
         </div>
         <b class="num ${realBal<0?'t-rs':'t-ok'}" style="font-size:18px">${realBal<0?cop(realBal):'+'+cop(realBal)}</b>
       </div>`:'';
@@ -1806,8 +1831,9 @@ function renderHome(R){
             </div>
             <div class="p-big">${p1>0?(diffP1<0?`Faltan ${cop(-diffP1)}`:`Cubierto · +${cop(diffP1)}`):'$0 por pagar'}</div>
             <p class="p-meta">${p1>0
-              ?`Disponible hoy: <b>${cop(cash)}</b> · Por pagar (${dueP1}): <b>${cop(p1)}</b> · ${diffP1<0?`<span class="t-amb">Faltan ${cop(-diffP1)} por cubrir</span>`:`<span class="t-ok">Excedente ${cop(diffP1)}</span>`}`
+              ?`Disponible hoy: <b>${cop(cash)}</b> · Por pagar${R.p1ByDue.length>1?'':' ('+dueP1+')'}: <b>${cop(p1)}</b> · ${diffP1<0?`<span class="t-amb">Faltan ${cop(-diffP1)} por cubrir</span>`:`<span class="t-ok">Excedente ${cop(diffP1)}</span>`}`
               :`Disponible hoy: <b>${cop(cash)}</b> · Por pagar: <b>$0</b> · <span class="t-ok">Extractos cerrados al día</span>`}</p>
+            ${p1Split}
           </div>
           <div>
             <div class="meter"><i class="m-em" style="width:${p1Cov}%"></i><i class="m-am" style="width:${Math.max(0,100-p1Cov)}%"></i></div>
@@ -1819,11 +1845,12 @@ function renderHome(R){
           <div>
             <span class="eyebrow ${p2>0&&excP1<p2?'amb':'ice'}"><i></i>Periodo 2 · Acumulado en curso</span>
             <div class="p-big">${cop(p2)}</div>
-            <p class="p-meta">Cierra <b>${corteP2}</b> · Paga <b>${dueP2}</b>${R.nextCycleCuotas>0?` · Compras <b>${cop(R.nextCyclePurchases)}</b> + Cuotas diferidas est. <b>${cop(R.nextCycleCuotas)}</b>`:''} · Excedente tras Periodo 1: <b>${cop(excP1)}</b></p>
+            <p class="p-meta">${R.p2ByDue.length>1?'Varios cortes activos':`Cierra <b>${corteP2}</b> · Paga <b>${dueP2}</b>`}${R.nextCycleCuotas>0?` · Compras <b>${cop(R.nextCyclePurchases)}</b> + Cuotas diferidas est. <b>${cop(R.nextCycleCuotas)}</b>`:''} · Excedente tras P1: <b>${cop(excP1)}</b></p>
+            ${p2Split}
           </div>
           <div>
             <div class="meter"><i class="m-em" style="width:${p2Cov}%"></i><i class="${excP1<p2?'m-am':'m-ice'}" style="width:${Math.max(0,100-p2Cov)}%"></i></div>
-            <small style="display:block;margin-top:6px;font-size:11.5px;color:var(--ink-3)">${p2<=0?'Sin compras ni cuotas registradas para el próximo corte.':(excP1>=p2?'Ya cubierto 100% con tu excedente operativo actual.':`Faltan <b class="t-rs">${cop(p2-excP1)}</b> para cubrir el pago del ${dueP2} (compras + cuotas diferidas).`)}</small>
+            <small style="display:block;margin-top:6px;font-size:11.5px;color:var(--ink-3)">${p2<=0?'Sin compras ni cuotas registradas para el próximo corte.':(excP1>=p2?'Ya cubierto 100% con tu excedente operativo actual.':`Faltan <b class="t-rs">${cop(p2-excP1)}</b> para cubrir todo lo acumulado${R.p2ByDue.length>1?' (en distintas fechas de pago)':' para el '+dueP2}.`)}</small>
           </div>
         </div>
       </div>
