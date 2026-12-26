@@ -2569,13 +2569,18 @@ function renderEstrategias(R){
   </article>`;
 
   // Estrategia 4: Alerta exención cuota de manejo ($300.000, <= 7 días)
-  const exRows=R.cards.map(c=>{const cur=c.curOpenP;if(!cur)return null;const dl=days(cur.close),miss=Math.max(0,300000-cur.spend);return{n:c.t.n,corte:cur.corte,dl,fact:cur.spend,miss,urgent:dl>=0&&dl<=7&&miss>0}}).filter(Boolean);
+  const exRows=R.cards.map(c=>{
+    const cur=c.curOpenP;if(!cur)return null;
+    if(c.t.sinCuota)return{n:c.t.n,corte:cur.corte,dl:days(cur.close),fact:cur.spend,miss:0,urgent:false,sinCuota:true};
+    const dl=days(cur.close),miss=Math.max(0,300000-cur.spend);
+    return{n:c.t.n,corte:cur.corte,dl,fact:cur.spend,miss,urgent:dl>=0&&dl<=7&&miss>0,sinCuota:false};
+  }).filter(Boolean);
   const s4=`<article class="panel stack-v" style="gap:10px;${exRows.some(x=>x.urgent)?'border-color:rgba(245,158,11,0.45)':''}">
     <div class="panel-head" style="margin:0"><h3>4 · Exención cuota de manejo ($300.000)</h3><span class="badge ${exRows.some(x=>x.urgent)?'am':'em'}">${exRows.some(x=>x.urgent)?'Alerta ≤ 7 días':'En control'}</span></div>
     <div class="stack-v" style="gap:8px">
       ${exRows.map(x=>`<div class="row-item" style="${x.urgent?'border:1px solid rgba(245,158,11,0.45);background:var(--am-bg)':''}">
-        <div><b>${esc(x.n)}</b><small style="display:block;color:var(--ink-2)">${x.miss===0?`Exención asegurada (${cop(x.fact)} ≥ $300k)`:`Facturado ${cop(x.fact)} · faltan ${cop(x.miss)} · corta ${fmtD(x.corte)} (${x.dl}d)`}</small></div>
-        <span class="badge ${x.miss===0?'em':(x.urgent?'am':'')}">${x.miss===0?'Exenta':(x.urgent?'Faltan '+short(x.miss):Math.round(x.fact/3000)+'%')}</span>
+        <div><b>${esc(x.n)}</b><small style="display:block;color:var(--ink-2)">${x.sinCuota?`Cuota de manejo $0 · sin mínimo mensual (corta ${fmtD(x.corte)})`:(x.miss===0?`Exención asegurada (${cop(x.fact)} ≥ $300k)`:`Facturado ${cop(x.fact)} · faltan ${cop(x.miss)} · corta ${fmtD(x.corte)} (${x.dl}d)`)}</small></div>
+        <span class="badge ${x.sinCuota||x.miss===0?'em':(x.urgent?'am':'')}">${x.sinCuota?'Sin cuota $0':(x.miss===0?'Exenta':(x.urgent?'Faltan '+short(x.miss):Math.round(x.fact/3000)+'%'))}</span>
       </div>`).join('')||'<p class="save">Sin tarjetas activas.</p>'}
     </div>
   </article>`;
@@ -3241,7 +3246,10 @@ function renderCfg(){
       <label class="chk" style="font-size:12.5px"><input type="checkbox" data-cfgah="${i}" ${a.ah?'checked':''}> Es fondo de emergencia / ahorro (no entra al disponible operativo)</label>
     </div>`).join('');
   $('cfgCards').innerHTML=S.tarjetas.map((t,i)=>`
-    <div class="ed-row c5"><input data-col="tarjetas" data-i="${i}" data-k="n" value="${esc(t.n)}"><input data-col="tarjetas" data-i="${i}" data-k="corte" inputmode="numeric" value="${t.corte}" title="Día corte"><input data-col="tarjetas" data-i="${i}" data-k="pago" inputmode="numeric" value="${t.pago}" title="Día pago"><input data-col="tarjetas" data-i="${i}" data-k="cupo" inputmode="numeric" value="${cop(+t.cupo||0)}"><button class="btn xs" type="button" data-cfgdel="tarjetas" data-i="${i}">✕</button></div>`).join('');
+    <div style="margin-bottom:10px">
+      <div class="ed-row c5"><input data-col="tarjetas" data-i="${i}" data-k="n" value="${esc(t.n)}"><input data-col="tarjetas" data-i="${i}" data-k="corte" inputmode="numeric" value="${t.corte}" title="Día corte"><input data-col="tarjetas" data-i="${i}" data-k="pago" inputmode="numeric" value="${t.pago}" title="Día pago"><input data-col="tarjetas" data-i="${i}" data-k="cupo" inputmode="numeric" value="${cop(+t.cupo||0)}"><button class="btn xs" type="button" data-cfgdel="tarjetas" data-i="${i}">✕</button></div>
+      <label class="chk" style="font-size:12.5px"><input type="checkbox" data-cfgsincuota="${i}" ${t.sinCuota?'checked':''}> Sin cuota de manejo ($0 · sin mínimo mensual)</label>
+    </div>`).join('');
   $('cfgIncs').innerHTML=S.cats.map((c,i)=>c.t==='i'?`<div class="ed-row"><input data-col="cats" data-i="${i}" data-k="n" value="${esc(c.n)}"><input data-col="cats" data-i="${i}" data-k="b" inputmode="numeric" value="${cop(+c.b||0)}"><span></span><button class="btn xs" type="button" data-cfgdel="cats" data-i="${i}">✕</button></div>`:'').join('');
   $('bkText').value=JSON.stringify(S);$('bkMsg').textContent='';updateDiag();
 }
@@ -3254,7 +3262,7 @@ $('cfgModal').addEventListener('click',e=>{
   if(add){
     const col=add.dataset.cfgadd;
     if(col==='cuentas')S.cuentas.push({id:'a'+uid(),n:'Nueva cuenta',s:0,ah:false});
-    else if(col==='tarjetas'){const nt={id:'t'+uid(),n:'Nueva tarjeta',corte:30,pago:15,cupo:0,periodos:[]};ensureCardPeriods(nt,S.mov);S.tarjetas.push(nt)}
+    else if(col==='tarjetas'){const nt={id:'t'+uid(),n:'Nueva tarjeta',corte:30,pago:15,cupo:0,sinCuota:false,periodos:[]};ensureCardPeriods(nt,S.mov);S.tarjetas.push(nt)}
     else S.cats.push({id:'c'+uid(),g:'Ingresos',n:'Nuevo ingreso',b:0,t:'i',v:false});
     renderCfg();save();
   }
@@ -3267,6 +3275,7 @@ $('cfgModal').addEventListener('click',e=>{
 $('cfgModal').addEventListener('change',e=>{
   const t=e.target;
   if(t.dataset.cfgah!==undefined){S.cuentas[+t.dataset.cfgah].ah=t.checked;$('bkText').value=JSON.stringify(S);save();return}
+  if(t.dataset.cfgsincuota!==undefined){S.tarjetas[+t.dataset.cfgsincuota].sinCuota=t.checked;$('bkText').value=JSON.stringify(S);save();return}
   if(!t.dataset.col)return;
   const row=S[t.dataset.col][+t.dataset.i];if(!row)return;
   const k=t.dataset.k;
