@@ -3166,7 +3166,7 @@ function renderGasolina(){
 
 /* ---------- 9. Módulo MERCADO (Facturas con foto OCR/IA, lista por tienda y comparador mes a mes) ---------- */
 const LS_GEMINI_KEY='gojito.geminiKey',LS_MK_CHK='gojito.mkChecks';
-let mkStore='ALL',mkQuery='',mkChecklistMode=false;
+let mkStore='ALL',mkQuery='',mkChecklistMode=false,mkCmpQ='',mkCmpPrice='';
 function getMkChecks(){try{return JSON.parse(localStorage.getItem(LS_MK_CHK)||'{}')}catch(e){return{}}}
 function setMkChecks(obj){try{localStorage.setItem(LS_MK_CHK,JSON.stringify(obj))}catch(e){}}
 
@@ -3361,6 +3361,32 @@ function renderMercado(){
     </tr>`;
   }).join('');
 
+  // Comparador automático entre tiendas (productos comprados en 2+ tiendas)
+  const multiProds=M.prods
+    .filter(p=>p.storeList.length>1)
+    .map(p=>{
+      const best=p.storeList[0],worst=p.storeList[p.storeList.length-1];
+      const saveCop=Math.max(0,worst.lastPu-best.lastPu);
+      const savePct=worst.lastPu>0?Math.round((saveCop/worst.lastPu)*100):0;
+      return{p,best,worst,saveCop,savePct};
+    })
+    .sort((a,b)=>b.saveCop-a.saveCop);
+  const totalCmpSave=multiProds.reduce((a,x)=>a+x.saveCop,0);
+
+  const cmpTableHtml=multiProds.length?`
+    ${totalCmpSave>0?`<div class="row-item" style="background:var(--em-bg);border:1px solid rgba(16,185,129,0.3);flex-wrap:wrap">
+      <div><span class="badge em">Ahorro potencial entre tiendas</span><small style="display:block;margin-top:4px;color:var(--ink-2)">Comprando estos <b>${multiProds.length}</b> productos en su tienda más económica ahorras:</small></div>
+      <b class="num t-ok" style="font-size:18px">${cop(totalCmpSave)}</b>
+    </div>`:''}
+    <div style="overflow-x:auto"><table><thead><tr><th>Producto</th><th>Más barato en</th><th class="hide-s">Vs otra tienda</th><th style="text-align:right">Ahorro</th></tr></thead><tbody>
+      ${multiProds.map(x=>`<tr>
+        <td><b>${esc(x.p.name)}</b>${x.p.pres?` <span class="badge">${esc(x.p.pres)}</span>`:''}</td>
+        <td><span class="badge em">${esc(x.best.tienda)}</span><br><b class="num t-ok">${cop(x.best.lastPu)}</b><small style="color:var(--ink-3)">/${esc(x.p.u)}</small></td>
+        <td class="hide-s">${x.p.storeList.slice(1).map(s=>`${esc(s.tienda)}: <b>${cop(s.lastPu)}</b>`).join('<br>')}</td>
+        <td class="n">${x.saveCop>0?`<b class="t-ok">−${cop(x.saveCop)}</b><small style="display:block;color:var(--em-2)">−${x.savePct}%</small>`:'<span style="color:var(--ink-3)">Igual</span>'}</td>
+      </tr>`).join('')}
+    </tbody></table></div>`:`<p class="save" style="color:var(--ink-2);margin:0">Cuando cargues facturas de otra tienda con productos que ya hayas comprado antes, aquí aparecerán automáticamente ordenados de mayor a menor ahorro. Mientras tanto, usa el <b>cotizador rápido</b> abajo cuando estés en el supermercado:</p>`;
+
   // Histórico de facturas
   const recRows=[...M.list].reverse().map(r=>{
     const itemsCnt=Array.isArray(r.items)?r.items.length:0;
@@ -3431,6 +3457,26 @@ function renderMercado(){
       </section>
     </div>
 
+    <!-- Comparador entre tiendas + Cotizador rápido en pasillo -->
+    <section class="panel stack-v" style="gap:12px">
+      <div class="panel-head" style="margin:0">
+        <div>
+          <h2>Comparador: ¿dónde es más económico?</h2>
+          <p class="sub" style="margin:2px 0 0">Compara automáticamente entre tiendas y cotiza precios en vivo mientras mercas.</p>
+        </div>
+        ${multiProds.length?`<span class="badge em">${multiProds.length} comparados</span>`:''}
+      </div>
+      ${cmpTableHtml}
+      <div style="border-top:1px solid var(--line);padding-top:12px;display:grid;gap:10px">
+        <b style="font-size:13px;color:var(--ink-2)">🔎 Cotizador rápido en el pasillo (¿está barato hoy?)</b>
+        <div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(130px,0.8fr);gap:8px">
+          <input id="mkCmpQ" type="search" value="${esc(mkCmpQ)}" placeholder="Producto (ej. queso, pollo, huevos, arroz…)" style="min-height:40px">
+          <input id="mkCmpP" inputmode="numeric" value="${esc(mkCmpPrice)}" placeholder="Precio hoy ($)" style="min-height:40px">
+        </div>
+        <div id="mkCmpOut" class="stack-v" style="gap:6px"></div>
+      </div>
+    </section>
+
     <!-- Lista de mercado por tienda + Comparador de precios -->
     <section class="panel stack-v" style="gap:12px">
       <div class="panel-head" style="margin:0">
@@ -3466,6 +3512,44 @@ function renderMercado(){
       </div>
       ${M.list.length?`<div style="overflow-x:auto"><table><thead><tr><th>Fecha</th><th>Tienda</th><th>Detalle</th><th style="text-align:right">Total</th></tr></thead><tbody>${recRows}</tbody></table></div>`:'<p class="empty">Carga tu primera factura de mercado con foto o manual.</p>'}
     </section>`;
+
+  const renderCmpLive=()=>{
+    const out=$('mkCmpOut');if(!out)return;
+    const q=mkCmpQ.trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+    const liveP=num(mkCmpPrice);
+    if(!q){out.innerHTML='';return}
+    const matches=[];
+    M.prods.forEach(p=>{
+      const hay=(p.name+' '+p.key).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+      if(!hay.includes(q))return;
+      p.storeList.forEach(s=>matches.push({name:p.name,pres:s.lastPres||p.pres,u:p.u,tienda:s.tienda,pu:s.lastPu,f:s.lastF}));
+    });
+    matches.sort((a,b)=>a.pu-b.pu);
+    if(!matches.length){out.innerHTML='<small style="color:var(--ink-3)">Sin coincidencias en tu histórico de facturas.</small>';return}
+    out.innerHTML=matches.slice(0,8).map((x,idx)=>{
+      let verdict='';
+      if(liveP>0&&x.pu>0){
+        const diff=liveP-x.pu,dp=Math.round((diff/x.pu)*100);
+        verdict=diff<0?`<span class="badge em">Hoy ahorras ${cop(-diff)} (${dp}%)</span>`:(diff>0?`<span class="badge am">Hoy +${cop(diff)} (+${dp}%)</span>`:`<span class="badge">Mismo precio</span>`);
+      }else if(idx===0&&matches.length>1){
+        verdict='<span class="badge em">Más barato</span>';
+      }
+      return `<div class="row-item" style="padding:9px 12px;flex-wrap:wrap">
+        <div>
+          <b>${esc(x.name)}</b>${x.pres?` <span class="badge">${esc(x.pres)}</span>`:''}
+          <small style="display:block;color:var(--ink-3)">${esc(x.tienda)} · ${fmtD(x.f)}</small>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          ${verdict}
+          <b class="num">${cop(x.pu)}<small style="color:var(--ink-3);font-weight:500">/${esc(x.u)}</small></b>
+        </div>
+      </div>`;
+    }).join('');
+  };
+  renderCmpLive();
+
+  $('mkCmpQ')?.addEventListener('input',e=>{mkCmpQ=e.target.value;renderCmpLive()});
+  $('mkCmpP')?.addEventListener('input',e=>{mkCmpPrice=e.target.value;renderCmpLive()});
 
   const srch=$('mkSearch');
   if(srch){
