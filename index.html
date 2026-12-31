@@ -2240,7 +2240,32 @@ function renderCuentas(R){
 }
 
 /* ---------- 4. Render Vista TARJETAS (Periodos editables + Reasignación de compras) ---------- */
-let tdCard=null;
+let tdCard=null,tdExtIdx={};
+function cardExtractoHistory(cid){
+  const byDate={};
+  S.deudas.filter(d=>d.card===cid).forEach(d=>{
+    (d.hist||[]).forEach(h=>{
+      if(h.k!=='cuota'&&h.k!=='interes')return;
+      const cap=h.cap!==undefined?(+h.cap||0):(h.k==='cuota'?Math.max(0,(+h.antes||0)-(+h.desp||0)):0);
+      const it=h.int!==undefined?(+h.int||0):(h.k==='interes'?(+h.v||0):0);
+      const oc=+h.oc||0;
+      const v=+h.v||(cap+it+oc);
+      if(cap+it+oc+v<=0)return;
+      const f=h.f||'';if(!f)return;
+      if(!byDate[f])byDate[f]={f,items:{},cap:0,int:0,oc:0,tot:0};
+      const g=byDate[f];
+      if(!g.items[d.id])g.items[d.id]={id:d.id,n:d.n,cap:0,int:0,oc:0,tot:0};
+      const item=g.items[d.id];
+      item.cap+=cap;item.int+=it;item.oc+=oc;item.tot+=v;
+      g.cap+=cap;g.int+=it;g.oc+=oc;g.tot+=v;
+    });
+  });
+  return Object.values(byDate).sort((a,b)=>b.f.localeCompare(a.f)).map(g=>({
+    ...g,
+    list:Object.values(g.items).sort((a,b)=>(b.int-a.int)||(b.tot-a.tot)||a.n.localeCompare(b.n))
+  }));
+}
+
 function renderTarjetas(R){
   if(!S.tarjetas.length){$('tdBody').innerHTML='<p class="empty">Agrega tus tarjetas en Ajustes.</p>';return}
   if(!S.tarjetas.some(t=>t.id===tdCard))tdCard=S.tarjetas[0].id;
@@ -2277,6 +2302,37 @@ function renderTarjetas(R){
   const openList=[...c.billedSts,...(c.openSts.length?c.openSts:(c.curOpenP?[c.curOpenP]:[]))];
   const oldList=c.allSts.filter(s=>s.rest<=0.5&&s.tot>0&&!openList.includes(s)).reverse();
 
+  const extHist=cardExtractoHistory(t.id);
+  let eIdx=tdExtIdx[t.id]||0;
+  if(eIdx>=extHist.length)eIdx=Math.max(0,extHist.length-1);
+  if(eIdx<0)eIdx=0;
+  tdExtIdx[t.id]=eIdx;
+  const curExt=extHist[eIdx]||null,prevExt=extHist[eIdx+1]||null;
+  const histIntTot=extHist.reduce((a,x)=>a+x.int,0);
+  const extPanel=curExt?`<section class="panel">
+    <div class="panel-head">
+      <div>
+        <h2 style="margin:0">Intereses por ítem en extractos</h2>
+        <small style="color:var(--ink-2)">Extracto ${fmtD(curExt.f)} ${curExt.f.slice(0,4)} · ${eIdx+1} de ${extHist.length} · Intereses acum.: <b>${cop(histIntTot)}</b></small>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <button class="btn xs" type="button" data-tdext="${esc(t.id)}" data-dir="1" ${eIdx>=extHist.length-1?'disabled':''}>‹ Anterior</button>
+        <select data-tdextsel="${esc(t.id)}" style="min-height:32px;padding:4px 8px;font-size:12.5px;width:auto">
+          ${extHist.map((x,i)=>`<option value="${i}"${i===eIdx?' selected':''}>Corte ${fmtD(x.f)} ${x.f.slice(0,4)} · Int. ${cop(x.int)}</option>`).join('')}
+        </select>
+        <button class="btn xs" type="button" data-tdext="${esc(t.id)}" data-dir="-1" ${eIdx<=0?'disabled':''}>Siguiente ›</button>
+      </div>
+    </div>
+    <div class="dl">
+      ${curExt.list.map(it=>{
+        const prevIt=prevExt?.items?.[it.id]||null;
+        const diff=prevIt?(it.int-prevIt.int):null;
+        return `<div><span><b>${esc(it.n)}</b><small>Capital ${cop(it.cap)}${it.oc?` · Otros ${cop(it.oc)}`:''} · Cuota ${cop(it.tot)}${diff!==null&&diff!==0?` · <span class="${diff<0?'t-ok':'t-amb'}">${diff>0?'+':'−'}${cop(Math.abs(diff))} int. vs ant.</span>`:''}</small></span><b class="${it.int>0?'t-amb':'t-ok'}">${cop(it.int)}<small style="display:block;font-weight:500;color:var(--ink-3);font-size:11px">interés</small></b></div>`;
+      }).join('')}
+      <div class="t"><span>Total intereses extracto ${fmtD(curExt.f)}<small>Capital ${cop(curExt.cap)}${curExt.oc?` · Otros ${cop(curExt.oc)}`:''} · Total cuotas ${cop(curExt.tot)}</small></span><b class="${curExt.int>0?'t-amb':'t-ok'}">${cop(curExt.int)}</b></div>
+    </div>
+  </section>`:'';
+
   $('tdBody').innerHTML=`
     <div class="kpis">
       <div class="kpi"><span>Periodo 1 · Por pagar</span><b class="${c.billedDebt>0?'t-amb':'t-ok'}">${cop(c.billedDebt)}</b><small>${c.billedSts[0]?'Vence '+fmtD(c.billedSts[0].pago):'Al día ($0)'}</small></div>
@@ -2288,6 +2344,7 @@ function renderTarjetas(R){
       <div><b>Calendario histórico de periodos (${t.periodos.length})</b><small style="display:block;color:var(--ink-3)">Ajusta fechas reales de corte o pago sin recalcular periodos pasados</small></div>
       <div style="display:flex;gap:6px"><button class="btn xs" type="button" data-plist="${esc(t.id)}">Ver todos</button><button class="btn xs pri" type="button" data-pnew="${esc(t.id)}">+ Nuevo periodo</button></div>
     </div>
+    ${extPanel}
     ${openList.map(stCard).join('')}
     ${oldList.length?`<details class="panel"><summary style="cursor:pointer;font-weight:700">Periodos anteriores pagados (${oldList.length})</summary><div class="stack-v" style="margin-top:12px">${oldList.map(stCard).join('')}</div></details>`:''}`;
 }
@@ -2358,12 +2415,17 @@ function extDialog(cid,pid){
   openDlg(`<div class="dlgf">
     <h2 class="full" style="margin:0">${refs.length?'Extracto':'Pagar Periodo 1'} · ${esc(t.n)}</h2>
     <p class="save full" style="color:var(--ink-2)">Corte ${fmtD(st.corte)} · Vence ${fmtD(st.pago)}. Puedes guardar solo las cuotas e intereses del extracto ahora y registrar el pago desde tu banco cuando lo hagas.</p>
-    ${refs.map((r,i)=>`<div class="full row-item" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+    ${refs.map((r,i)=>{
+      const dd=S.deudas.find(x=>x.id===r.debt);
+      const lastH=[...(dd?.hist||[])].reverse().find(h=>h.k==='cuota'||h.k==='interes');
+      const prevTxt=lastH?`<small style="grid-column:1/-1;color:var(--ink-3);margin-top:-4px">Último extracto (${fmtD(lastH.f)}): Cap. ${cop(+lastH.cap||0)} · Int. <b style="color:var(--ink-2)">${cop(+lastH.int||0)}</b>${+lastH.oc?` · Otros ${cop(+lastH.oc)}`:''}</small>`:'';
+      return `<div class="full row-item" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
       <label class="chk" style="grid-column:1/-1"><input type="checkbox" data-xi="${i}" checked> Incluir cuota de <b>${esc(r.n)}</b></label>
+      ${prevTxt}
       <label class="f">Capital<input data-xc="${i}" inputmode="numeric" value="${cop(r.cap)}"></label>
       <label class="f">Intereses<input data-xn="${i}" inputmode="numeric" value="${r.int?cop(r.int):''}" placeholder="${cop(r.int)}"></label>
       <label class="f">Otros cargos<input data-xo="${i}" inputmode="numeric" placeholder="$0"></label>
-    </div>`).join('')}
+    </div>`}).join('')}
     <div class="full row-item"><span>Total extracto a cubrir</span><b class="num" id="xTot">${cop(base)}</b></div>
     <label class="chk full"><input type="checkbox" id="xPay" ${payByDef?'checked':''}> Registrar pago desde cuenta bancaria ahora</label>
     <label class="f" id="xW1"${payByDef?'':' hidden'}>Monto pagado<input id="xV" inputmode="numeric" value="${cop(base)}"></label>
@@ -2449,6 +2511,7 @@ function renderDeudas(){
   const cardD=d=>{
     const ea=toEA(d.tasa,d.tt),i=im(d),p=plan(d),ini=+d.inicial||0,paid=ini?Math.max(0,ini-d.saldo):0;
     const h=[...(d.hist||[])].reverse();
+    const intPaid=(d.hist||[]).reduce((a,x)=>a+(x.int!==undefined?(+x.int||0):(x.k==='interes'?(+x.v||0):0)),0);
     const pl=!p?'Define cuota o capital fijo para proyectar salida.':p.nope?'<span class="t-rs">La cuota no alcanza a cubrir intereses.</span>':p.n===0?'<span class="t-ok">Deuda saldada</span>':`Terminas en <b>${p.n} meses</b> (${addMonths(p.n)})${p.int>0?` · interés restante est. <b>${cop(p.int)}</b>`:''}.`;
     return `<article class="panel stack-v" style="gap:12px">
       <div class="panel-head" style="margin:0">
@@ -2475,9 +2538,14 @@ function renderDeudas(){
         <button class="btn sm" type="button" data-dop="ajuste" data-id="${esc(d.id)}">Ajustar saldo</button>
       </div>
 
-      ${h.length?`<details><summary style="cursor:pointer;font-size:13px;font-weight:700;color:var(--ink-2)">Historial de extractos y abonos (${h.length})</summary>
-        <table style="margin-top:8px"><thead><tr><th>Fecha</th><th>Detalle</th><th style="text-align:right">Total</th><th style="text-align:right">Saldo capital</th></tr></thead><tbody>
-          ${h.map((x,idx)=>`<tr><td>${fmtD(x.f)} ${x.f.slice(0,4)}</td><td><b>${esc(x.k)}</b>${x.n?`<br><small style="color:var(--ink-3)">${esc(x.n)}</small>`:''}${idx===0&&x.k!=='inicio'?` <button class="btn xs" type="button" data-dundo="${esc(d.id)}">Deshacer</button>`:''}</td><td class="n">${x.v?cop(x.v):'—'}</td><td class="n">${cop(x.antes)} → ${cop(x.desp)}</td></tr>`).join('')}
+      ${h.length?`<details><summary style="cursor:pointer;font-size:13px;font-weight:700;color:var(--ink-2)">Historial de extractos y abonos (${h.length})${intPaid>0?` · Intereses acum.: <span class="t-amb">${cop(intPaid)}</span>`:''}</summary>
+        <table style="margin-top:8px"><thead><tr><th>Fecha</th><th>Detalle</th><th style="text-align:right">Total</th><th class="hide-s" style="text-align:right">Saldo capital</th></tr></thead><tbody>
+          ${h.map((x,idx)=>{
+            const hasBreak=x.cap!==undefined||x.int!==undefined||x.oc!==undefined;
+            const bCap=+x.cap||0,bInt=+x.int||0,bOc=+x.oc||0;
+            const breakHtml=hasBreak?`<br><small style="color:var(--ink-2)">Cap. ${cop(bCap)} · Int. <b class="${bInt>0?'t-amb':'t-ok'}">${cop(bInt)}</b>${bOc?` · Otros ${cop(bOc)}`:''}</small>`:'';
+            return `<tr><td style="white-space:nowrap">${fmtD(x.f)} ${x.f.slice(0,4)}</td><td><b>${esc(x.k)}</b>${x.n?` <small style="color:var(--ink-3)">· ${esc(x.n)}</small>`:''}${breakHtml}${idx===0&&x.k!=='inicio'?` <button class="btn xs" type="button" data-dundo="${esc(d.id)}">Deshacer</button>`:''}</td><td class="n">${x.v?cop(x.v):'—'}</td><td class="n hide-s">${cop(x.antes)} → ${cop(x.desp)}</td></tr>`;
+          }).join('')}
         </tbody></table>
       </details>`:''}
     </article>`;
@@ -2628,12 +2696,14 @@ function renderEstrategias(R){
   }
 
   // Estrategia 3: Costo financiero real del mes
+  const fcList=(fc.list||[]).slice().sort((a,b)=>(b.int+b.oc)-(a.int+a.oc));
   const s3=`<article class="panel stack-v" style="gap:10px">
     <div class="panel-head" style="margin:0"><h3>3 · Costo financiero real (${mLabel(month)})</h3><span class="badge ${fc.tot>0?'am':'em'}">${P.I>0?(fc.tot/P.I*100).toFixed(1).replace('.',',')+'% ingresos':cop(fc.tot)}</span></div>
     <div class="dl">
       <div><span>Intereses pagados en extractos</span><b>${cop(fc.int)}</b></div>
       <div><span>Otros cargos del extracto</span><b>${cop(fc.oc)}</b></div>
       <div class="t"><span>Total costo financiero del mes</span><b class="${fc.tot>0?'t-amb':'t-ok'}">${cop(fc.tot)}</b></div>
+      ${fcList.map(x=>`<div><span><b>${esc(x.n)}</b><small>${x.int?`Intereses ${cop(x.int)}`:''}${x.int&&x.oc?' · ':''}${x.oc?`Otros ${cop(x.oc)}`:''}</small></span><b class="t-amb">${cop(x.int+x.oc)}</b></div>`).join('')}
     </div>
   </article>`;
 
@@ -4151,6 +4221,7 @@ document.addEventListener('click',e=>{
   const acs=e.target.closest('[data-acscope]');if(acs){acScope=acs.dataset.acscope;renderAll();return}
   const acn=e.target.closest('[data-acnew]');if(acn){openEntryModal(acn.dataset.acnew,acId);return}
   const td=e.target.closest('[data-td]');if(td){tdCard=td.dataset.td;renderAll();return}
+  const tde=e.target.closest('[data-tdext]');if(tde){const cid=tde.dataset.tdext;tdExtIdx[cid]=(tdExtIdx[cid]||0)+(+tde.dataset.dir);renderTarjetas(compute());return}
   const pe=e.target.closest('[data-pedit]');if(pe){periodDialog(tdCard,pe.dataset.pedit);return}
   const pl=e.target.closest('[data-plist]');if(pl){periodsListDialog(pl.dataset.plist);return}
   const pn=e.target.closest('[data-pnew]');if(pn){periodDialog(pn.dataset.pnew,null);return}
@@ -4171,6 +4242,8 @@ document.addEventListener('click',e=>{
 
 document.addEventListener('change',e=>{
   if(e.target.id==='acPendChk'){acOnlyPend=e.target.checked;renderAll();return}
+  const tdes=e.target.closest('[data-tdextsel]');
+  if(tdes){tdExtIdx[tdes.dataset.tdextsel]=+tdes.value;renderTarjetas(compute());return}
   const mkc=e.target.closest('[data-mkchk]');
   if(mkc){const ch=getMkChecks();if(mkc.checked)ch[mkc.dataset.mkchk]=1;else delete ch[mkc.dataset.mkchk];setMkChecks(ch);renderMercado();return}
   const cb=e.target.closest('[data-acok]');
