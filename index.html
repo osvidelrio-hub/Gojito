@@ -3216,12 +3216,13 @@ function computeMercado(){
       const t=+it.t||Math.round((+it.pu||0)*q);
       const pu=+it.pu>0?+it.pu:(q>0?Math.round(t/q):t);
       const u=String(it.u||'UND').toUpperCase();
-      const gp=(byProd[key]=byProd[key]||{key,name:label,u,stores:{},hist:[]});
-      gp.name=label;gp.u=u;
-      gp.hist.push({f:r.f,m:mk,tienda:store,q,u,pu,t,rid:r.id});
-      const stP=(gp.stores[store]=gp.stores[store]||{tienda:store,lastPu:0,lastF:'',count:0,minPu:Infinity});
+      const pres=String(it.pres||'').trim();
+      const gp=(byProd[key]=byProd[key]||{key,name:label,u,pres,stores:{},hist:[]});
+      gp.name=label;gp.u=u;if(pres)gp.pres=pres;
+      gp.hist.push({f:r.f,m:mk,tienda:store,q,u,pres,pu,t,rid:r.id});
+      const stP=(gp.stores[store]=gp.stores[store]||{tienda:store,lastPu:0,lastF:'',lastPres:'',count:0,minPu:Infinity});
       stP.count++;
-      if(r.f>=stP.lastF){stP.lastF=r.f;stP.lastPu=pu}
+      if(r.f>=stP.lastF){stP.lastF=r.f;stP.lastPu=pu;if(pres)stP.lastPres=pres}
       if(pu>0&&pu<stP.minPu)stP.minPu=pu;
     });
   });
@@ -3341,6 +3342,7 @@ function renderMercado(){
     const stInfo=(mkStore!=='ALL'&&p.stores[mkStore])?p.stores[mkStore]:null;
     const price=stInfo?stInfo.lastPu:p.last.pu;
     const storeLbl=stInfo?stInfo.tienda:p.last.tienda;
+    const presLbl=(stInfo&&stInfo.lastPres)||p.pres||(p.u==='KG'?`${String(p.last.q).replace('.',',')} kg`:'');
     const isDone=!!checks[chkKey(p.key)];
     const diffBadge=p.diffPct!==null
       ?`<span class="badge ${p.diffPct>0?'am':(p.diffPct<0?'em':'')}">${p.diffPct>0?'+':''}${p.diffPct}%</span>`
@@ -3351,7 +3353,7 @@ function renderMercado(){
     return `<tr style="${mkChecklistMode&&isDone?'opacity:0.48':''}">
       ${mkChecklistMode?`<td style="width:32px"><input type="checkbox" data-mkchk="${esc(chkKey(p.key))}" ${isDone?'checked':''}></td>`:''}
       <td>
-        <b style="${mkChecklistMode&&isDone?'text-decoration:line-through':''}">${esc(p.name)}</b>${cheapTag}
+        <b style="${mkChecklistMode&&isDone?'text-decoration:line-through':''}">${esc(p.name)}</b>${presLbl?` <span class="badge">${esc(presLbl)}</span>`:''}${cheapTag}
         <br><small style="color:var(--ink-3)">${esc(storeLbl)} · ${fmtD(stInfo?stInfo.lastF:p.last.f)}${p.count>1?` · ${p.count} compras`:''}</small>
       </td>
       <td class="hide-s">${diffBadge}${p.prev?`<br><small style="color:var(--ink-3)">Ant: ${cop(p.prev.pu)}</small>`:''}</td>
@@ -3581,7 +3583,7 @@ function compressImageToDataUrl(file,maxW=1400){
 
 async function readReceiptWithGemini(dataUrl,apiKey){
   const b64=dataUrl.split(',')[1];
-  const prompt='Eres un lector experto de facturas de supermercado en Colombia. Extrae el JSON exacto de esta factura con este formato estricto sin markdown: {"tienda":"Nombre tienda","fecha":"YYYY-MM-DD","total":123456,"desc":0,"items":[{"n":"Nombre limpio del producto","q":1,"u":"UND o KG","pu":12345,"t":12345}]}. Todos los precios en pesos colombianos enteros (sin puntos de miles). Si no ves fecha usa "" y si no ves tienda usa "".';
+  const prompt='Eres un lector experto de facturas de supermercado en Colombia. Extrae el JSON exacto de esta factura con este formato estricto sin markdown: {"tienda":"Nombre tienda","fecha":"YYYY-MM-DD","total":123456,"desc":0,"items":[{"n":"Nombre limpio del producto","pres":"peso o tamaño si aparece ej. 500g, 1kg, 960ml, 30 und, si no aparece deja vacio","q":1,"u":"UND o KG","pu":12345,"t":12345}]}. Todos los precios en pesos colombianos enteros (sin puntos de miles). Si no ves fecha usa "" y si no ves tienda usa "".';
   const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key='+encodeURIComponent(apiKey),{
     method:'POST',
     headers:{'Content-Type':'application/json'},
@@ -3601,6 +3603,7 @@ async function readReceiptWithGemini(dataUrl,apiKey){
     desc:Math.round(+parsed.desc||0),
     items:(Array.isArray(parsed.items)?parsed.items:[]).map(x=>({
       n:String(x.n||'').trim(),
+      pres:String(x.pres||'').trim(),
       q:+x.q>0?+x.q:1,
       u:String(x.u||'UND').toUpperCase(),
       pu:Math.round(+x.pu||0),
@@ -3690,6 +3693,7 @@ function receiptDialog(id=null){
     const tienda=($('rcTienda').value||'').trim(),f=$('rcFecha').value||iso(today());
     const cleanItems=draftItems.map(it=>({
       n:String(it.n||'').trim(),
+      pres:String(it.pres||'').trim(),
       q:+it.q>0?+it.q:1,
       u:String(it.u||'UND').toUpperCase(),
       pu:Math.round(+it.pu||0),
@@ -3719,11 +3723,12 @@ function receiptDialog(id=null){
       ?`Suma: <b>${cop(sum)}</b>${totVal>0&&Math.abs(diff)>50?` <span class="t-amb">(dif. ${cop(diff)})</span>`:(totVal>0?' <span class="t-ok">✓</span>':'')}`
       :'Sin productos aún';
     box.innerHTML=draftItems.map((it,idx)=>`
-      <div style="display:grid;grid-template-columns:minmax(0,1.6fr) 58px 54px 86px 32px;gap:5px;align-items:center">
-        <input data-rci="${idx}" data-rck="n" value="${esc(it.n)}" placeholder="Producto" style="min-height:36px;padding:0 8px;font-size:13px">
-        <input data-rci="${idx}" data-rck="q" inputmode="decimal" value="${String(it.q??1).replace('.',',')}" title="Cantidad" style="min-height:36px;padding:0 6px;font-size:13px">
-        <input data-rci="${idx}" data-rck="u" value="${esc(it.u||'UND')}" title="Unidad (UND/KG)" style="min-height:36px;padding:0 6px;font-size:12px;text-transform:uppercase">
-        <input data-rci="${idx}" data-rck="t" inputmode="numeric" value="${it.t?cop(it.t):''}" placeholder="$Total" title="Total línea" style="min-height:36px;padding:0 6px;font-size:13px;text-align:right">
+      <div style="display:grid;grid-template-columns:minmax(0,1.4fr) 68px 52px 48px 78px 30px;gap:4px;align-items:center">
+        <input data-rci="${idx}" data-rck="n" value="${esc(it.n)}" placeholder="Producto" style="min-height:36px;padding:0 7px;font-size:12.5px">
+        <input data-rci="${idx}" data-rck="pres" value="${esc(it.pres||'')}" placeholder="Peso/tam." title="Peso o tamaño (ej. 500g, 1kg, 960ml)" style="min-height:36px;padding:0 6px;font-size:12px">
+        <input data-rci="${idx}" data-rck="q" inputmode="decimal" value="${String(it.q??1).replace('.',',')}" title="Cantidad" style="min-height:36px;padding:0 5px;font-size:12.5px">
+        <input data-rci="${idx}" data-rck="u" value="${esc(it.u||'UND')}" title="Unidad (UND/KG)" style="min-height:36px;padding:0 4px;font-size:11.5px;text-transform:uppercase">
+        <input data-rci="${idx}" data-rck="t" inputmode="numeric" value="${it.t?cop(it.t):''}" placeholder="$Total" title="Total línea" style="min-height:36px;padding:0 5px;font-size:12.5px;text-align:right">
         <button class="btn xs" type="button" data-rcdel="${idx}" style="padding:0;min-height:34px">✕</button>
       </div>`).join('');
   }
@@ -3733,6 +3738,7 @@ function receiptDialog(id=null){
     const inp=e.target;if(inp.dataset.rci===undefined)return;
     const it=draftItems[+inp.dataset.rci],k=inp.dataset.rck;if(!it)return;
     if(k==='n')it.n=inp.value.trim();
+    else if(k==='pres')it.pres=inp.value.trim();
     else if(k==='u')it.u=(inp.value.trim()||'UND').toUpperCase();
     else if(k==='q'){it.q=dec(inp.value)||1;if(it.t>0)it.pu=Math.round(it.t/it.q)}
     else if(k==='t'){it.t=num(inp.value);it.pu=it.q>0?Math.round(it.t/it.q):it.t;inp.value=it.t?cop(it.t):''}
@@ -3743,7 +3749,7 @@ function receiptDialog(id=null){
     draftItems.splice(+b.dataset.rcdel,1);renderDraftItems();
   });
   $('rcAddRow').addEventListener('click',()=>{
-    draftItems.push({n:'',q:1,u:'UND',pu:0,t:0});renderDraftItems();
+    draftItems.push({n:'',pres:'',q:1,u:'UND',pu:0,t:0});renderDraftItems();
     const last=$('rcItemsBox').querySelector(`input[data-rci="${draftItems.length-1}"][data-rck="n"]`);
     if(last)last.focus();
   });
