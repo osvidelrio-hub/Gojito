@@ -2354,21 +2354,22 @@ function extDialog(cid,pid){
   const R=compute(),c=R.cards.find(x=>x.t.id===cid),st=c.allSts.find(x=>x.id===pid)||c.billedSts[0]||c.curOpenP;
   if(!st)return;
   const refs=expectedCuotasRef(t,st),base=st.rest;
+  const payByDef=st.billed&&!refs.length;
   openDlg(`<div class="dlgf">
-    <h2 class="full" style="margin:0">${st.billed?'Pagar Periodo 1':'Extracto'} · ${esc(t.n)}</h2>
-    <p class="save full" style="color:var(--ink-2)">Corte ${fmtD(st.corte)} · Vence ${fmtD(st.pago)}. El pago descuenta de tu banco y salda este periodo sin duplicar gastos en tus 3 Bolsas.</p>
+    <h2 class="full" style="margin:0">${refs.length?'Extracto':'Pagar Periodo 1'} · ${esc(t.n)}</h2>
+    <p class="save full" style="color:var(--ink-2)">Corte ${fmtD(st.corte)} · Vence ${fmtD(st.pago)}. Puedes guardar solo las cuotas e intereses del extracto ahora y registrar el pago desde tu banco cuando lo hagas.</p>
     ${refs.map((r,i)=>`<div class="full row-item" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
-      <label class="chk" style="grid-column:1/-1"><input type="checkbox" data-xi="${i}"> Incluir cuota de <b>${esc(r.n)}</b></label>
+      <label class="chk" style="grid-column:1/-1"><input type="checkbox" data-xi="${i}" checked> Incluir cuota de <b>${esc(r.n)}</b></label>
       <label class="f">Capital<input data-xc="${i}" inputmode="numeric" value="${cop(r.cap)}"></label>
-      <label class="f">Intereses<input data-xn="${i}" inputmode="numeric" placeholder="${cop(r.int)}"></label>
+      <label class="f">Intereses<input data-xn="${i}" inputmode="numeric" value="${r.int?cop(r.int):''}" placeholder="${cop(r.int)}"></label>
       <label class="f">Otros cargos<input data-xo="${i}" inputmode="numeric" placeholder="$0"></label>
     </div>`).join('')}
     <div class="full row-item"><span>Total extracto a cubrir</span><b class="num" id="xTot">${cop(base)}</b></div>
-    <label class="chk full"><input type="checkbox" id="xPay" ${st.billed?'checked':''}> Registrar pago desde cuenta bancaria</label>
-    <label class="f" id="xW1"${st.billed?'':' hidden'}>Monto pagado<input id="xV" inputmode="numeric" value="${cop(base)}"></label>
-    <label class="f" id="xW2"${st.billed?'':' hidden'}>Desde cuenta<select id="xO">${S.cuentas.map(a=>`<option value="${esc(a.id)}">${esc(a.n)}</option>`).join('')}</select></label>
-    <label class="f full" id="xW3"${st.billed?'':' hidden'}>Fecha del pago<input id="xF" type="date" value="${iso(today())}"></label>
-    <div class="full" style="display:flex;gap:8px"><button class="btn pri" type="submit" style="flex:1">Confirmar</button><button class="btn" type="button" data-close>Cancelar</button></div>
+    <label class="chk full"><input type="checkbox" id="xPay" ${payByDef?'checked':''}> Registrar pago desde cuenta bancaria ahora</label>
+    <label class="f" id="xW1"${payByDef?'':' hidden'}>Monto pagado<input id="xV" inputmode="numeric" value="${cop(base)}"></label>
+    <label class="f" id="xW2"${payByDef?'':' hidden'}>Desde cuenta<select id="xO">${S.cuentas.map(a=>`<option value="${esc(a.id)}">${esc(a.n)}</option>`).join('')}</select></label>
+    <label class="f full" id="xW3"${payByDef?'':' hidden'}>Fecha del pago<input id="xF" type="date" value="${iso(today())}"></label>
+    <div class="full" style="display:flex;gap:8px"><button class="btn pri" id="xSubBtn" type="submit" style="flex:1">${payByDef?'Confirmar pago':'Guardar extracto (sin pagar aún)'}</button><button class="btn" type="button" data-close>Cancelar</button></div>
   </div>`,()=>{
     const f=st.corte;let made=0,paid=false;
     refs.forEach((r,i)=>{
@@ -2385,18 +2386,33 @@ function extDialog(cid,pid){
       const v=num($('xV').value);
       if(v>0){S.mov.push({id:uid(),ts:Date.now(),k:'pago',v,f:$('xF').value||iso(today()),o:$('xO').value,d:cid,per:st.id,n:'Pago corte '+fmtD(st.corte)});paid=true}
     }
-    if(!made&&!paid)return false;
-    renderAll();save();toast(paid?'Pago registrado · Periodo actualizado':'Extracto registrado');
+    if(!made&&!paid){toast('Marca al menos una cuota del extracto o activa el pago');return false}
+    renderAll();save();toast(paid?(made?'Extracto y pago registrados':'Pago registrado · Periodo actualizado'):`Extracto guardado (${made} cuota${made>1?'s':''} cargadas)`);
   });
   const box=$('dlgForm').firstElementChild;
   const upd=()=>{
-    let tot=base;
-    refs.forEach((r,i)=>{if($('dlgForm').querySelector(`[data-xi="${i}"]`)?.checked)tot+=num($('dlgForm').querySelector(`[data-xc="${i}"]`).value)+num($('dlgForm').querySelector(`[data-xn="${i}"]`).value)+num($('dlgForm').querySelector(`[data-xo="${i}"]`).value)});
+    let tot=base,cnt=0;
+    refs.forEach((r,i)=>{
+      if($('dlgForm').querySelector(`[data-xi="${i}"]`)?.checked){
+        cnt++;
+        tot+=num($('dlgForm').querySelector(`[data-xc="${i}"]`).value)+num($('dlgForm').querySelector(`[data-xn="${i}"]`).value)+num($('dlgForm').querySelector(`[data-xo="${i}"]`).value);
+      }
+    });
     if($('xTot'))$('xTot').textContent=cop(tot);
     if($('xV')&&!$('xV').dataset.touched)$('xV').value=cop(tot);
+    if($('xSubBtn')){
+      const payOn=!!$('xPay')?.checked;
+      $('xSubBtn').textContent=payOn?(cnt?'Guardar extracto y pagar':'Confirmar pago'):'Guardar extracto (sin pagar aún)';
+    }
   };
+  upd();
   if(box){
-    box.addEventListener('input',e=>{if(e.target.id==='xV')$('xV').dataset.touched=1;upd()});
+    box.addEventListener('input',e=>{
+      if(e.target.id==='xV')$('xV').dataset.touched=1;
+      const idx=e.target.dataset.xc??e.target.dataset.xn??e.target.dataset.xo;
+      if(idx!==undefined){const cb=$('dlgForm').querySelector(`[data-xi="${idx}"]`);if(cb)cb.checked=true}
+      upd();
+    });
     box.addEventListener('change',e=>{if(e.target.id==='xPay')['xW1','xW2','xW3'].forEach(id=>$(id).hidden=!$('xPay').checked);upd()});
   }
 }
