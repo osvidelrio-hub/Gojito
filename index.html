@@ -842,6 +842,7 @@ tr.click:hover { background: var(--s2); }
       <a href="#tarjetas" data-v="tarjetas">Tarjetas</a>
       <a href="#deudas" data-v="deudas">Deudas</a>
       <a href="#gasolina" data-v="gasolina">Gasolina</a>
+      <a href="#mercado" data-v="mercado">Mercado</a>
       <a href="#estadisticas" data-v="estadisticas">Estrategias</a>
       <a href="#patrimonio" data-v="patrimonio">Patrimonio</a>
     </nav>
@@ -852,6 +853,9 @@ tr.click:hover { background: var(--s2); }
         <span id="saveSt">Conectando…</span>
       </div>
       <button class="btn sm pri" id="openEntryBtn" type="button">+ Registrar</button>
+      <a href="#mercado" data-v="mercado" class="btn sm icon" title="Control de mercado y facturas" aria-label="Control de mercado">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 002 1.61h9.72a2 2 0 002-1.61L23 6H6"/></svg>
+      </a>
       <a href="#gasolina" data-v="gasolina" class="btn sm icon" title="Control de gasolina y consumo" aria-label="Control de gasolina">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 22V5a2 2 0 012-2h8a2 2 0 012 2v17"/><path d="M3 10h12"/><path d="M15 8h2a2 2 0 012 2v7a2 2 0 002 2v0a1 1 0 001-1V9.5L19 6"/><path d="M2 22h14"/></svg>
       </a>
@@ -1044,6 +1048,25 @@ tr.click:hover { background: var(--s2); }
       </div>
       <div id="gasBody" class="stack-v"></div>
     </section>
+
+    <!-- 9. VISTA MERCADO (Facturas con foto OCR/IA, lista por tienda y comparador mes a mes) -->
+    <section id="v-mercado" class="stack-v" hidden>
+      <div class="panel-head" style="margin-bottom:0">
+        <div>
+          <h1>Control de mercado</h1>
+          <p class="save" style="color:var(--ink-2);margin:2px 0 0">Escanea tus facturas, valida productos, arma tu lista por tienda y compara precios mes a mes.</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <div style="display:flex;gap:6px;align-items:center">
+            <button class="btn sm" data-mon="-1" type="button">‹</button>
+            <b class="num mLab" style="min-width:74px;text-align:center"></b>
+            <button class="btn sm" data-mon="1" type="button">›</button>
+          </div>
+          <button class="btn sm pri" id="newReceiptBtn" type="button">+ Cargar factura</button>
+        </div>
+      </div>
+      <div id="mkBody" class="stack-v"></div>
+    </section>
   </div>
 </main>
 
@@ -1225,7 +1248,8 @@ const DEF={
   deudas:[],
   cumpl:{},
   patrimonio:{activos:[],pasivos:[],fotos:[]},
-  rutas:[]
+  rutas:[],
+  mercado:[]
 };
 
 /* ---------- Calendario explícito de periodos por tarjeta ---------- */
@@ -1345,6 +1369,7 @@ function migrate(o){
     fotos:Array.isArray(pat.fotos)?pat.fotos:[]
   };
   S.rutas=Array.isArray(src.rutas)?src.rutas:[];
+  S.mercado=Array.isArray(src.mercado)?src.mercado:[];
   S.meta=+S.meta||0;
   S.v=5;
   return S;
@@ -1415,6 +1440,7 @@ function hasUserData(o){
   if(Array.isArray(o.mov)&&o.mov.length>0)return true;
   if(Array.isArray(o.deudas)&&o.deudas.length>0)return true;
   if(Array.isArray(o.rutas)&&o.rutas.length>0)return true;
+  if(Array.isArray(o.mercado)&&o.mercado.length>0)return true;
   if(o.cumpl&&Object.keys(o.cumpl).length>0)return true;
   if(o.patrimonio&&(o.patrimonio.activos?.length>0||o.patrimonio.pasivos?.length>0||o.patrimonio.fotos?.length>0))return true;
   if(Array.isArray(o.cuentas)&&o.cuentas.some(a=>+a.s!==0||!['a1','a2'].includes(a.id)))return true;
@@ -3138,6 +3164,631 @@ function renderGasolina(){
     </section>`;
 }
 
+/* ---------- 9. Módulo MERCADO (Facturas con foto OCR/IA, lista por tienda y comparador mes a mes) ---------- */
+const LS_GEMINI_KEY='gojito.geminiKey',LS_MK_CHK='gojito.mkChecks';
+let mkStore='ALL',mkQuery='',mkChecklistMode=false;
+function getMkChecks(){try{return JSON.parse(localStorage.getItem(LS_MK_CHK)||'{}')}catch(e){return{}}}
+function setMkChecks(obj){try{localStorage.setItem(LS_MK_CHK,JSON.stringify(obj))}catch(e){}}
+
+function normProdKey(name){
+  return String(name||'')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toLowerCase()
+    .replace(/\*.*$/,'')
+    .replace(/\b(kg|gr|g|ml|lt|l|und|un|dis|pqt|bolsa|malla|paquete|en|de|la|el|x)\b/g,' ')
+    .replace(/[^a-z0-9]+/g,' ')
+    .trim()
+    .split(/\s+/).slice(0,4).join(' ');
+}
+
+function cleanProdLabel(raw){
+  let s=String(raw||'').replace(/\s+/g,' ').trim();
+  if(!s)return'';
+  s=s.replace(/\*/g,' · ').replace(/\s*·\s*/g,' · ').trim();
+  return s.charAt(0).toUpperCase()+s.slice(1).toLowerCase();
+}
+
+function computeMercado(){
+  const list=[...(S.mercado||[])].filter(r=>r&&r.f).sort((a,b)=>String(a.f).localeCompare(String(b.f))||((a.ts||0)-(b.ts||0)));
+  const byMonth={},byStore={},byProd={};
+
+  list.forEach(r=>{
+    const mk=String(r.f||'').slice(0,7);
+    const store=(r.tienda||'Sin tienda').trim();
+    const items=Array.isArray(r.items)?r.items:[];
+    const tot=+r.tot||items.reduce((a,it)=>a+(+it.t||0),0);
+
+    if(mk){
+      const gm=(byMonth[mk]=byMonth[mk]||{m:mk,spent:0,count:0,items:0,desc:0,stores:{}});
+      gm.spent+=tot;gm.count++;gm.items+=items.length;gm.desc+=(+r.desc||0);
+      gm.stores[store]=(gm.stores[store]||0)+tot;
+    }
+
+    const gs=(byStore[store]=byStore[store]||{name:store,total:0,mesSpent:0,count:0,mesCount:0,items:0,lastDate:''});
+    gs.total+=tot;gs.count++;gs.items+=items.length;
+    if(r.f>gs.lastDate)gs.lastDate=r.f;
+    if(mk===month){gs.mesSpent+=tot;gs.mesCount++}
+
+    items.forEach(it=>{
+      const label=String(it.n||'').trim();if(!label)return;
+      const key=normProdKey(label)||label.toLowerCase();
+      const q=+it.q>0?+it.q:1;
+      const t=+it.t||Math.round((+it.pu||0)*q);
+      const pu=+it.pu>0?+it.pu:(q>0?Math.round(t/q):t);
+      const u=String(it.u||'UND').toUpperCase();
+      const gp=(byProd[key]=byProd[key]||{key,name:label,u,stores:{},hist:[]});
+      gp.name=label;gp.u=u;
+      gp.hist.push({f:r.f,m:mk,tienda:store,q,u,pu,t,rid:r.id});
+      const stP=(gp.stores[store]=gp.stores[store]||{tienda:store,lastPu:0,lastF:'',count:0,minPu:Infinity});
+      stP.count++;
+      if(r.f>=stP.lastF){stP.lastF=r.f;stP.lastPu=pu}
+      if(pu>0&&pu<stP.minPu)stP.minPu=pu;
+    });
+  });
+
+  const prods=Object.values(byProd).map(p=>{
+    p.hist.sort((a,b)=>a.f.localeCompare(b.f));
+    const last=p.hist[p.hist.length-1];
+    const prev=p.hist.length>1?p.hist[p.hist.length-2]:null;
+    const diffPct=(prev&&prev.pu>0&&last.pu>0)?Math.round(((last.pu-prev.pu)/prev.pu)*100):null;
+    const storeList=Object.values(p.stores).sort((a,b)=>a.lastPu-b.lastPu);
+    const cheapest=storeList.length>1?storeList[0]:null;
+    return{...p,last,prev,diffPct,storeList,cheapest,count:p.hist.length};
+  }).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name));
+
+  const repeated=prods.filter(p=>p.diffPct!==null);
+  const avgInflation=repeated.length?Math.round((repeated.reduce((a,p)=>a+p.diffPct,0)/repeated.length)*10)/10:null;
+  const topUp=repeated.filter(p=>p.diffPct>=5).sort((a,b)=>b.diffPct-a.diffPct).slice(0,4);
+  const topDown=repeated.filter(p=>p.diffPct<=-5).sort((a,b)=>a.diffPct-b.diffPct).slice(0,4);
+
+  const [yy,mm]=month.split('-').map(Number);
+  const prevMonthKey=iso(new Date(yy,mm-2,1)).slice(0,7);
+  const curMData=byMonth[month]||{m:month,spent:0,count:0,items:0,desc:0,stores:{}};
+  const prevMData=byMonth[prevMonthKey]||null;
+  const otherMonths=Object.values(byMonth).filter(g=>g.m!==month&&g.spent>0);
+  const histAvgMonth=otherMonths.length?Math.round(otherMonths.reduce((a,g)=>a+g.spent,0)/otherMonths.length):0;
+
+  const months6=[];
+  for(let k=5;k>=0;k--){
+    const mk=iso(new Date(yy,mm-1-k,1)).slice(0,7);
+    months6.push(byMonth[mk]||{m:mk,spent:0,count:0,items:0,desc:0,stores:{}});
+  }
+
+  const stores=Object.values(byStore).sort((a,b)=>b.mesSpent-a.mesSpent||b.total-a.total);
+  return{list,stores,prods,curMData,prevMData,prevMonthKey,histAvgMonth,otherMonthsCount:otherMonths.length,avgInflation,topUp,topDown,months6};
+}
+
+function renderMercado(){
+  document.querySelectorAll('.mLab').forEach(el=>el.textContent=mLabel(month));
+  const M=computeMercado();
+  const storeNames=M.stores.map(s=>s.name);
+  if(mkStore!=='ALL'&&!storeNames.includes(mkStore))mkStore='ALL';
+
+  const refSpend=M.histAvgMonth||(M.prevMData?M.prevMData.spent:0);
+  const spendDiff=(M.curMData.spent>0&&refSpend>0)?Math.round(((M.curMData.spent-refSpend)/refSpend)*100):null;
+
+  let vCls='ice',vBadge='Base inicial',vTitle=`Sin facturas de mercado en ${mLabel(month)}`,vBody='Toca <b>+ Cargar factura</b> para subir una foto de tu tirilla, validar los productos y empezar a comparar precios mes a mes.',vRight='';
+  if(M.curMData.spent>0){
+    const parts=[];
+    if(spendDiff!==null){
+      if(spendDiff<=-5){vCls='em';vBadge='¡Ahorraste este mes!';vTitle=`Mercado en control en ${mLabel(month)}`;parts.push(`Gastaste <b class="t-ok">${Math.abs(spendDiff)}% menos</b> frente a tu promedio mensual (${cop(refSpend)}).`)}
+      else if(spendDiff>=8){vCls='am';vBadge='Mercado más alto';vTitle=`Subió tu gasto de mercado en ${mLabel(month)}`;parts.push(`Llevas <b class="t-amb">+${spendDiff}%</b> frente a tu promedio mensual (${cop(refSpend)}).`)}
+      else{vCls='ice';vBadge='En tu promedio';vTitle=`Mercado estable en ${mLabel(month)}`;parts.push(`Tu gasto (${cop(M.curMData.spent)}) está en línea con tu promedio (${cop(refSpend)}).`)}
+      vRight=`<div style="text-align:right"><b class="num ${spendDiff>8?'t-amb':(spendDiff<=-5?'t-ok':'')}" style="font-size:18px">${spendDiff>0?'+':''}${spendDiff}%</b><small style="display:block;color:var(--ink-3)">vs promedio</small></div>`;
+    }else{
+      vCls='em';vBadge='Base registrada';vTitle=`${M.curMData.count} factura(s) · ${M.curMData.items} productos en ${mLabel(month)}`;
+      parts.push(`Ya tienes tu base de precios de <b>${M.stores.filter(s=>s.mesCount>0).map(s=>esc(s.name)).join(' y ')}</b> (${cop(M.curMData.spent)}). Cuando cargues las facturas del próximo mes verás automáticamente qué productos subieron o bajaron.`);
+      if(M.curMData.desc>0)parts.push(`Ahorro en descuentos de tirilla: <b class="t-ok">${cop(M.curMData.desc)}</b>.`);
+    }
+    if(M.topUp.length)parts.push(`Subieron: ${M.topUp.map(p=>`<b class="t-amb">${esc(p.name)} (+${p.diffPct}%)</b>`).join(', ')}.`);
+    if(M.topDown.length)parts.push(`Bajaron: ${M.topDown.map(p=>`<b class="t-ok">${esc(p.name)} (${p.diffPct}%)</b>`).join(', ')}.`);
+    vBody=parts.join(' ');
+  }
+  const vBg=vCls==='em'?'var(--em-bg)':vCls==='am'?'var(--am-bg)':'var(--ice-bg)';
+  const vBd=vCls==='em'?'rgba(16,185,129,0.32)':vCls==='am'?'rgba(245,158,11,0.36)':'rgba(56,189,248,0.28)';
+
+  // Tiendas
+  const maxStore=Math.max(1,...M.stores.map(s=>s.mesSpent||s.total));
+  const storesHtml=M.stores.length?M.stores.map(s=>{
+    const val=M.curMData.spent>0?s.mesSpent:s.total;
+    const pctBar=Math.min(100,Math.round((val/maxStore)*100));
+    const avgTicket=s.count?Math.round(s.total/s.count):0;
+    return `<div style="display:grid;gap:5px;cursor:pointer" data-mkstore="${esc(s.name)}">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13.5px">
+        <span><b>${esc(s.name)}</b> ${mkStore===s.name?'<span class="badge em">Filtrada</span>':''}</span>
+        <b class="num">${cop(val)}</b>
+      </div>
+      <div class="meter"><i class="${mkStore===s.name?'m-em':'m-ice'}" style="width:${pctBar}%"></i></div>
+      <small style="color:var(--ink-3);font-size:11.5px">${s.count} factura${s.count>1?'s':''} · ${s.items} prod. · ticket prom. ${cop(avgTicket)}${M.curMData.spent>0&&s.total!==s.mesSpent?' · hist. '+cop(s.total):''}</small>
+    </div>`;
+  }).join(''):'<p class="empty">Aún no hay tiendas registradas.</p>';
+
+  // Gráfica 6 meses
+  const maxM6=Math.max(M.histAvgMonth||1,...M.months6.map(x=>x.spent),1);
+  const m6Html=`
+    <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--ink-2);margin-bottom:4px;flex-wrap:wrap;gap:6px">
+      <span>Promedio histórico: <b class="num" style="color:var(--ink)">${M.histAvgMonth?cop(M.histAvgMonth)+'/mes':'—'}</b></span>
+      <span>${M.avgInflation!==null?`Canasta: <b class="num ${M.avgInflation>0?'t-amb':'t-ok'}">${M.avgInflation>0?'+':''}${fmt1(M.avgInflation)}%</b>`:'Compara al cargar mes 2'}</span>
+    </div>
+    <div class="trend">${M.months6.map(x=>{
+      const isSel=x.m===month;
+      const hPct=x.spent>0?Math.max(6,Math.round((x.spent/maxM6)*100)):0;
+      const over=M.histAvgMonth>0&&x.spent>M.histAvgMonth*1.08;
+      const barStyle=isSel?(over?'background:var(--am)':'background:var(--em-grad)'):'background:var(--s3)';
+      return `<div class="m">
+        <div class="bars"><i style="height:${hPct}%;width:18px;border-radius:6px 6px 2px 2px;${barStyle}"></i></div>
+        <small style="${isSel?'color:var(--ink);font-weight:700':''}">${MES[+x.m.slice(5)-1]}<br><b class="num ${isSel?(over?'t-amb':'t-ok'):''}">${x.spent?short(x.spent):'—'}</b></small>
+      </div>`;
+    }).join('')}</div>`;
+
+  // Lista de productos filtrada por tienda y búsqueda
+  const qNorm=mkQuery.trim().toLowerCase();
+  const filteredProds=M.prods.filter(p=>{
+    if(mkStore!=='ALL'&&!p.stores[mkStore])return false;
+    if(qNorm&&!p.name.toLowerCase().includes(qNorm)&&!p.key.includes(qNorm))return false;
+    return true;
+  });
+
+  const checks=getMkChecks();
+  const chkKey=k=>(mkStore==='ALL'?'ALL':mkStore)+'::'+k;
+  const estListTot=filteredProds.reduce((a,p)=>{
+    const pu=(mkStore!=='ALL'&&p.stores[mkStore])?p.stores[mkStore].lastPu:p.last.pu;
+    const isDone=!!checks[chkKey(p.key)];
+    return a+(mkChecklistMode&&isDone?0:pu);
+  },0);
+
+  const prodRows=filteredProds.map(p=>{
+    const stInfo=(mkStore!=='ALL'&&p.stores[mkStore])?p.stores[mkStore]:null;
+    const price=stInfo?stInfo.lastPu:p.last.pu;
+    const storeLbl=stInfo?stInfo.tienda:p.last.tienda;
+    const isDone=!!checks[chkKey(p.key)];
+    const diffBadge=p.diffPct!==null
+      ?`<span class="badge ${p.diffPct>0?'am':(p.diffPct<0?'em':'')}">${p.diffPct>0?'+':''}${p.diffPct}%</span>`
+      :`<span style="color:var(--ink-3);font-size:11.5px">Base</span>`;
+    const cheapTag=p.cheapest&&p.cheapest.tienda!==storeLbl
+      ?` <span class="badge em">Más barato: ${esc(p.cheapest.tienda)} (${cop(p.cheapest.lastPu)})</span>`
+      :(p.cheapest?` <span class="badge em">Mejor precio aquí</span>`:'');
+    return `<tr style="${mkChecklistMode&&isDone?'opacity:0.48':''}">
+      ${mkChecklistMode?`<td style="width:32px"><input type="checkbox" data-mkchk="${esc(chkKey(p.key))}" ${isDone?'checked':''}></td>`:''}
+      <td>
+        <b style="${mkChecklistMode&&isDone?'text-decoration:line-through':''}">${esc(p.name)}</b>${cheapTag}
+        <br><small style="color:var(--ink-3)">${esc(storeLbl)} · ${fmtD(stInfo?stInfo.lastF:p.last.f)}${p.count>1?` · ${p.count} compras`:''}</small>
+      </td>
+      <td class="hide-s">${diffBadge}${p.prev?`<br><small style="color:var(--ink-3)">Ant: ${cop(p.prev.pu)}</small>`:''}</td>
+      <td class="n"><b>${cop(price)}</b><small style="display:block;color:var(--ink-3);font-weight:500">/${esc(p.u)}</small></td>
+    </tr>`;
+  }).join('');
+
+  // Histórico de facturas
+  const recRows=[...M.list].reverse().map(r=>{
+    const itemsCnt=Array.isArray(r.items)?r.items.length:0;
+    return `<tr class="click" data-editrc="${esc(r.id)}">
+      <td style="white-space:nowrap"><b>${fmtD(r.f)}</b><br><small style="color:var(--ink-3)">${String(r.f||'').slice(0,4)}</small></td>
+      <td><b>${esc(r.tienda||'Sin tienda')}</b>${r.n?`<br><small style="color:var(--ink-3)">${esc(r.n)}</small>`:''}</td>
+      <td>${itemsCnt} prod.${+r.desc>0?`<br><small class="t-ok">−${cop(r.desc)} dcto</small>`:''}</td>
+      <td class="n"><b>${cop(+r.tot||0)}</b></td>
+    </tr>`;
+  }).join('');
+
+  $('mkBody').innerHTML=`
+    <div class="kpis">
+      <div class="kpi em-hi">
+        <span>Mercado en ${mLabel(month)}</span>
+        <b>${cop(M.curMData.spent)}</b>
+        <small>${M.curMData.count} factura${M.curMData.count===1?'':'s'} · ${M.curMData.items} productos</small>
+      </div>
+      <div class="kpi">
+        <span>Vs promedio mensual</span>
+        <b class="${spendDiff!==null?(spendDiff>8?'t-amb':(spendDiff<=-5?'t-ok':'')):''}">${spendDiff!==null?(spendDiff>0?'+':'')+spendDiff+'%':'Base'}</b>
+        <small>${M.histAvgMonth?`Prom.: ${cop(M.histAvgMonth)}/mes`:'Se activa al cargar mes 2'}</small>
+      </div>
+      <div class="kpi">
+        <span>Inflación tu canasta</span>
+        <b class="${M.avgInflation!==null?(M.avgInflation>0?'t-amb':'t-ok'):''}">${M.avgInflation!==null?(M.avgInflation>0?'+':'')+fmt1(M.avgInflation)+'%':'—'}</b>
+        <small>${M.avgInflation!==null?'En productos repetidos':'Al repetir compras'}</small>
+      </div>
+      <div class="kpi">
+        <span>Tiendas registradas</span>
+        <b>${M.stores.length}</b>
+        <small>${M.prods.length} productos en tu catálogo</small>
+      </div>
+    </div>
+
+    <!-- Diagnóstico mensual -->
+    <section class="panel">
+      <div class="row-item" style="background:${vBg};border:1px solid ${vBd};flex-wrap:wrap;padding:14px 16px">
+        <div style="flex:1;min-width:220px">
+          <span class="badge ${vCls}">${vBadge}</span>
+          <div style="font-size:16px;font-weight:800;margin-top:6px">${vTitle}</div>
+          <p class="save" style="color:var(--ink-2);margin:4px 0 0">${vBody}</p>
+        </div>
+        ${vRight}
+      </div>
+    </section>
+
+    <div class="cols-2">
+      <section class="panel stack-v" style="gap:12px">
+        <div class="panel-head" style="margin:0">
+          <div>
+            <h2>Gasto por tienda</h2>
+            <p class="sub" style="margin:2px 0 0">Toca una tienda para filtrar su lista de productos.</p>
+          </div>
+          ${mkStore!=='ALL'?`<button class="btn xs" type="button" data-mkstore="ALL">Ver todas</button>`:''}
+        </div>
+        <div class="stack-v" style="gap:12px">${storesHtml}</div>
+      </section>
+
+      <section class="panel stack-v" style="gap:12px">
+        <div class="panel-head" style="margin:0">
+          <div>
+            <h2>Mercado últimos 6 meses</h2>
+            <p class="sub" style="margin:2px 0 0">Comparativa mensual de tus facturas.</p>
+          </div>
+        </div>
+        ${m6Html}
+      </section>
+    </div>
+
+    <!-- Lista de mercado por tienda + Comparador de precios -->
+    <section class="panel stack-v" style="gap:12px">
+      <div class="panel-head" style="margin:0">
+        <div>
+          <h2>Lista de mercado ${mkStore==='ALL'?'(todas las tiendas)':'· '+esc(mkStore)}</h2>
+          <p class="sub" style="margin:2px 0 0">${filteredProds.length} productos · ${mkChecklistMode?`Pendiente est.: <b>${cop(estListTot)}</b>`:'Compara precio unitario y dónde sale más económico.'}</p>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn xs ${mkChecklistMode?'pri':''}" type="button" id="mkToggleChk">${mkChecklistMode?'✓ Modo lista activo':'☐ Lista para mercar'}</button>
+          ${mkChecklistMode?`<button class="btn xs" type="button" id="mkClearChk">Reiniciar lista</button>`:''}
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <div class="seg" style="flex-wrap:wrap">
+          <button type="button" data-mkstore="ALL" aria-pressed="${mkStore==='ALL'}">Todas</button>
+          ${storeNames.map(n=>`<button type="button" data-mkstore="${esc(n)}" aria-pressed="${mkStore===n}">${esc(n)}</button>`).join('')}
+        </div>
+        <input id="mkSearch" type="search" value="${esc(mkQuery)}" placeholder="Buscar producto (ej. pollo, huevos, arroz…)" style="flex:1;min-width:180px;min-height:38px">
+      </div>
+
+      ${filteredProds.length?`<div style="overflow-x:auto"><table><thead><tr>${mkChecklistMode?'<th></th>':''}<th>Producto</th><th class="hide-s">Vs anterior</th><th style="text-align:right">Precio unit.</th></tr></thead><tbody>${prodRows}</tbody></table></div>`:'<p class="empty">No hay productos con ese filtro.</p>'}
+    </section>
+
+    <!-- Histórico de facturas -->
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Histórico de facturas (${M.list.length})</h2>
+          <p class="sub" style="margin:2px 0 0">Toca cualquier factura para revisar, validar o editar sus productos.</p>
+        </div>
+        <button class="btn xs pri" type="button" data-newreceipt="1">+ Cargar factura</button>
+      </div>
+      ${M.list.length?`<div style="overflow-x:auto"><table><thead><tr><th>Fecha</th><th>Tienda</th><th>Detalle</th><th style="text-align:right">Total</th></tr></thead><tbody>${recRows}</tbody></table></div>`:'<p class="empty">Carga tu primera factura de mercado con foto o manual.</p>'}
+    </section>`;
+
+  const srch=$('mkSearch');
+  if(srch){
+    srch.addEventListener('input',e=>{
+      mkQuery=e.target.value;
+      const pos=srch.selectionStart;
+      renderMercado();
+      const s2=$('mkSearch');if(s2){s2.focus();try{s2.setSelectionRange(pos,pos)}catch(err){}}
+    });
+  }
+}
+
+/* ---------- Lector de facturas (OCR en navegador + Gemini Vision opcional) ---------- */
+function parseColombianNum(s){
+  if(s===null||s===undefined)return 0;
+  let t=String(s).trim().replace(/[^0-9.,]/g,'');
+  if(!t)return 0;
+  // Formato colombiano de miles: 12.790 o 330,351
+  if(/^\d{1,3}([.,]\d{3})+$/.test(t))return parseInt(t.replace(/[.,]/g,''),10)||0;
+  // Decimal con coma o punto (para cantidades como 0.990 o 1,515)
+  const v=parseFloat(t.replace(',','.'));
+  return isFinite(v)?v:0;
+}
+
+function parseColombianReceipt(text){
+  const lines=String(text||'').split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const full=lines.join('\n');
+
+  // 1. Detectar tienda
+  let tienda='';
+  const storeRules=[
+    [/tiendas\s*ara|jeronimo\s*martins/i,'Tiendas Ara'],
+    [/megatiendas/i,'Megatiendas'],
+    [/tiendas\s*d1|koba\s*colombia/i,'D1'],
+    [/olimpica|supertiendas/i,'Olímpica'],
+    [/almacenes\s*exito|\bexito\b/i,'Éxito'],
+    [/carulla/i,'Carulla'],
+    [/jumbo|cencosud/i,'Jumbo'],
+    [/makro/i,'Makro'],
+    [/pricesmart/i,'PriceSmart'],
+    [/isimo/i,'Ísimo'],
+    [/dollarcity/i,'Dollarcity'],
+    [/euro\s*super/i,'Euro']
+  ];
+  for(const [rx,name] of storeRules){if(rx.test(full)){tienda=name;break}}
+
+  // 2. Detectar fecha
+  let fecha=iso(today());
+  const mIso=full.match(/(202\d)[-\/](\d{2})[-\/](\d{2})/);
+  const mLat=full.match(/(\d{2})[-\/](\d{2})[-\/](202\d)/);
+  if(mIso)fecha=`${mIso[1]}-${mIso[2]}-${mIso[3]}`;
+  else if(mLat)fecha=`${mLat[3]}-${mLat[2]}-${mLat[1]}`;
+
+  // 3. Detectar total y descuento
+  let total=0,desc=0;
+  const mTot=full.match(/(?:TOTAL\s*(?:A\s*PAGAR|FACTURA)?|FACTURA\s*=)\s*[:=$]?\s*\$?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+  if(mTot)total=parseColombianNum(mTot[1]);
+  const mDesc=full.match(/(?:DSCTO|DESCUENTOS?|AHORRO)\D{0,20}-?\$?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+  if(mDesc)desc=parseColombianNum(mDesc[1]);
+
+  // 4. Parsear ítems (soporta 1 línea tipo Ara/D1 y 2 líneas tipo Megatiendas/Olímpica)
+  const items=[];
+  const skipRx=/^(total|subtotal|iva|impuesto|descuento|dscto|recargos|cambio|efectivo|tarjeta|medio|cliente|nit|c\.c|direccion|generacion|validacion|factura|ref\.|cant\.|codigo|descrip|valor|autorizacion|resolucion|gran contrib|renta|vta\.|su ahorro)/i;
+
+  for(let i=0;i<lines.length;i++){
+    const l=lines[i];
+    if(skipRx.test(l))continue;
+
+    // Formato 1 línea (Tiendas Ara / D1): [#] [COD] DESCRIP CANT UM VAL_U VAL_T
+    const m1=l.match(/^(?:\d{1,3}\s+)?(?:\d{6,14}\s+)?([A-Za-zÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑ0-9\s\.\-\/\*]{2,45}?)\s+(?:[A-Z]\s+)?(\d+(?:[.,]\d{1,3})?)\s*(UN|UND|KG|GR|G|ML|LT|L|DIS|R\d)\s+\$?([\d.,]+)\s+\$?([\d.,]+)[*P]?$/i);
+    if(m1){
+      const q=parseFloat(m1[2].replace(',','.'))||1;
+      const pu=parseColombianNum(m1[4]),t=parseColombianNum(m1[5]);
+      if(t>=100){items.push({n:cleanProdLabel(m1[1]),q,u:m1[3].toUpperCase()==='UN'?'UND':m1[3].toUpperCase(),pu:pu||Math.round(t/q),t});continue}
+    }
+
+    // Formato 2 líneas (Megatiendas / Olímpica): Línea 1 = REF DESCRIP, Línea 2 = CANT UM VAL_U TOTAL
+    if(i+1<lines.length){
+      const m2=lines[i+1].match(/^(\d+(?:[.,]\d{1,3})?)\s+(KG|UND|UN|DIS|GR|LT|PQT)\s+\$?([\d.,]+)\s+\$?([\d.,]+)[*P]?$/i);
+      if(m2&&/[A-Za-zÁÉÍÓÚÑ]{3,}/.test(l)){
+        const descClean=l.replace(/^[A-Z0-9]{3,10}\s+/,'').trim();
+        const q=parseFloat(m2[1].replace(',','.'))||1;
+        const pu=parseColombianNum(m2[3]),t=parseColombianNum(m2[4]);
+        if(descClean&&t>=100){
+          items.push({n:cleanProdLabel(descClean),q,u:m2[2].toUpperCase()==='UN'?'UND':m2[2].toUpperCase(),pu:pu||Math.round(t/q),t});
+          i++;continue;
+        }
+      }
+    }
+  }
+
+  if(!total&&items.length)total=items.reduce((a,x)=>a+x.t,0);
+  return{tienda,fecha,total,desc,items};
+}
+
+function compressImageToDataUrl(file,maxW=1400){
+  return new Promise((resolve,reject)=>{
+    const r=new FileReader();
+    r.onerror=()=>reject(new Error('No se pudo leer la imagen'));
+    r.onload=()=>{
+      const img=new Image();
+      img.onerror=()=>reject(new Error('Imagen inválida'));
+      img.onload=()=>{
+        const scale=Math.min(1,maxW/Math.max(img.width,img.height));
+        const c=document.createElement('canvas');
+        c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);
+        c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+        resolve(c.toDataURL('image/jpeg',0.85));
+      };
+      img.src=r.result;
+    };
+    r.readAsDataURL(file);
+  });
+}
+
+async function readReceiptWithGemini(dataUrl,apiKey){
+  const b64=dataUrl.split(',')[1];
+  const prompt='Eres un lector experto de facturas de supermercado en Colombia. Extrae el JSON exacto de esta factura con este formato estricto sin markdown: {"tienda":"Nombre tienda","fecha":"YYYY-MM-DD","total":123456,"desc":0,"items":[{"n":"Nombre limpio del producto","q":1,"u":"UND o KG","pu":12345,"t":12345}]}. Todos los precios en pesos colombianos enteros (sin puntos de miles). Si no ves fecha usa "" y si no ves tienda usa "".';
+  const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key='+encodeURIComponent(apiKey),{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({
+      contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:b64}}]}],
+      generationConfig:{responseMimeType:'application/json'}
+    })
+  });
+  if(!r.ok)throw new Error('Gemini HTTP '+r.status);
+  const j=await r.json();
+  const txt=j?.candidates?.[0]?.content?.parts?.[0]?.text||'';
+  const parsed=JSON.parse(txt.replace(/```json|```/g,'').trim());
+  return{
+    tienda:String(parsed.tienda||'').trim(),
+    fecha:/^\d{4}-\d{2}-\d{2}$/.test(parsed.fecha||'')?parsed.fecha:iso(today()),
+    total:Math.round(+parsed.total||0),
+    desc:Math.round(+parsed.desc||0),
+    items:(Array.isArray(parsed.items)?parsed.items:[]).map(x=>({
+      n:String(x.n||'').trim(),
+      q:+x.q>0?+x.q:1,
+      u:String(x.u||'UND').toUpperCase(),
+      pu:Math.round(+x.pu||0),
+      t:Math.round(+x.t||0)
+    })).filter(x=>x.n&&x.t>0)
+  };
+}
+
+let tesseractReady=null;
+function loadTesseract(){
+  if(window.Tesseract)return Promise.resolve(window.Tesseract);
+  if(!tesseractReady){
+    tesseractReady=new Promise((resolve,reject)=>{
+      const sc=document.createElement('script');
+      sc.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+      sc.onload=()=>resolve(window.Tesseract);
+      sc.onerror=()=>reject(new Error('No se pudo cargar el lector OCR'));
+      document.head.appendChild(sc);
+    });
+  }
+  return tesseractReady;
+}
+
+async function readReceiptWithOCR(dataUrl,onStatus){
+  onStatus('Cargando lector OCR…');
+  const T=await loadTesseract();
+  const res=await T.recognize(dataUrl,'spa',{
+    logger:m=>{if(m.status==='recognizing text')onStatus(`Leyendo factura… ${Math.round((m.progress||0)*100)}%`)}
+  });
+  return parseColombianReceipt(res?.data?.text||'');
+}
+
+function receiptDialog(id=null){
+  S.mercado=S.mercado||[];
+  const existing=id?S.mercado.find(x=>x.id===id):null;
+  const knownStores=[...new Set(S.mercado.map(x=>x.tienda).filter(Boolean))];
+  let draftItems=existing?structuredClone(existing.items||[]):[];
+  const savedGemKey=(()=>{try{return localStorage.getItem(LS_GEMINI_KEY)||''}catch(e){return''}})();
+
+  openDlg(`<div class="dlgf">
+    <h2 class="full" style="margin:0">${existing?'Validar / editar factura':'Cargar factura de mercado'}</h2>
+    ${!existing?`
+    <div class="full row-item" style="flex-direction:column;align-items:stretch;gap:8px;background:var(--em-bg);border:1px solid rgba(16,185,129,0.28);padding:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <b style="font-size:13px;color:var(--em-2)">📷 Foto de la factura (lectura automática)</b>
+        <label class="btn xs pri" style="cursor:pointer">Elegir / tomar foto<input type="file" id="rcFile" accept="image/*" hidden></label>
+      </div>
+      <small id="rcStatus" style="color:var(--ink-2);font-size:12px">${savedGemKey?'Modo IA Gemini activo (alta precisión) · sube la foto para leer todos los productos.':'Sube una foto nítida de la factura para extraer los productos automáticamente, o agrégalos manual abajo.'}</small>
+      <img id="rcPreview" alt="Vista previa factura" hidden style="max-height:180px;object-fit:contain;border-radius:10px;border:1px solid var(--line);background:#000">
+      <details style="font-size:12px;color:var(--ink-2)">
+        <summary style="cursor:pointer;font-weight:600">⚙ Lectura IA ultra precisa (Gemini gratis opcional)</summary>
+        <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+          <input id="rcGemKey" type="password" value="${esc(savedGemKey)}" placeholder="Pega tu API Key gratis de Google AI Studio" style="flex:1;min-height:36px;font-size:12.5px">
+          <button class="btn xs" type="button" id="rcSaveGem">Guardar clave</button>
+        </div>
+        <small style="display:block;margin-top:4px;color:var(--ink-3)">Se guarda solo en este dispositivo (nunca en GitHub). Sin clave usa el lector OCR integrado gratis.</small>
+      </details>
+    </div>`:''}
+
+    <label class="f">Tienda<input name="tienda" id="rcTienda" required maxlength="40" list="rcStoresList" value="${esc(existing?.tienda||'')}" placeholder="Ej. Tiendas Ara / Megatiendas / D1"><datalist id="rcStoresList">${knownStores.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></label>
+    <label class="f">Fecha<input type="date" name="f" id="rcFecha" required value="${existing?existing.f:iso(today())}"></label>
+    <label class="f">Total pagado (COP)<input name="tot" id="rcTot" inputmode="numeric" required value="${existing?cop(existing.tot):''}" placeholder="$0"></label>
+    <label class="f">Descuento tirilla (opcional)<input name="desc" id="rcDesc" inputmode="numeric" value="${existing&&existing.desc?cop(existing.desc):''}" placeholder="$0"></label>
+    <label class="f full">Nota (opcional)<input name="n" maxlength="60" value="${esc(existing?.n||'')}" placeholder="Ej. Mercado quincena / frutas y verduras"></label>
+
+    <div class="full stack-v" style="gap:8px;margin-top:4px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <b style="font-size:13.5px">Productos a validar (<span id="rcCnt">0</span>)</b>
+        <div style="display:flex;gap:6px;align-items:center">
+          <small id="rcSumMsg" style="font-size:12px;color:var(--ink-2)"></small>
+          <button class="btn xs" type="button" id="rcAddRow">+ Producto</button>
+        </div>
+      </div>
+      <div id="rcItemsBox" class="stack-v" style="gap:6px;max-height:260px;overflow-y:auto;padding-right:2px"></div>
+    </div>
+
+    ${!existing?`
+    <label class="chk full"><input type="checkbox" id="rcAlsoMov"> Registrar también este total como gasto de <b>Mercado</b> en Movimientos</label>
+    <label class="f full" id="rcMovAccWrap" hidden>Pagado con<select id="rcMovAcc">${S.tarjetas.map(t=>`<option value="${esc(t.id)}">${esc(t.n)} (TC)</option>`).join('')}${S.cuentas.map(a=>`<option value="${esc(a.id)}">${esc(a.n)}</option>`).join('')}</select></label>`:''}
+
+    <div class="full" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+      <button class="btn pri" type="submit" style="flex:1">Guardar factura</button>
+      ${existing?`<button class="btn" type="button" id="rcDelBtn" style="color:var(--rs-2)">Eliminar</button>`:''}
+      <button class="btn" type="button" data-close>Cancelar</button>
+    </div>
+  </div>`,()=>{
+    const tienda=($('rcTienda').value||'').trim(),f=$('rcFecha').value||iso(today());
+    const cleanItems=draftItems.map(it=>({
+      n:String(it.n||'').trim(),
+      q:+it.q>0?+it.q:1,
+      u:String(it.u||'UND').toUpperCase(),
+      pu:Math.round(+it.pu||0),
+      t:Math.round(+it.t||0)
+    })).filter(it=>it.n&&(it.t>0||it.pu>0)).map(it=>({...it,t:it.t||Math.round(it.pu*it.q),pu:it.pu||Math.round(it.t/it.q)}));
+    const sumIt=cleanItems.reduce((a,x)=>a+x.t,0);
+    const tot=num($('rcTot').value)||sumIt;
+    if(!tienda||tot<=0){toast('Ingresa tienda y total');return false}
+    const obj={id:existing?.id||('mk_'+uid()),ts:Date.now(),f,tienda,tot,desc:num($('rcDesc').value),n:($('dlgForm').querySelector('[name="n"]').value||'').trim(),items:cleanItems};
+    if(existing)Object.assign(existing,obj);else S.mercado.push(obj);
+
+    if(!existing&&$('rcAlsoMov')?.checked){
+      const fmCat=S.cats.find(c=>c.id==='fm'||/mercado/i.test(c.n||''))?.id||'fm';
+      S.mov.push({id:uid(),ts:Date.now(),k:'gasto',v:tot,f,o:$('rcMovAcc').value,c:fmCat,n:`Mercado ${tienda} (${cleanItems.length} prod.)`});
+    }
+    month=f.slice(0,7);
+    renderAll();save();toast(existing?'Factura actualizada':'Factura de mercado guardada');
+  });
+
+  function renderDraftItems(){
+    const box=$('rcItemsBox');if(!box)return;
+    $('rcCnt').textContent=draftItems.length;
+    const sum=draftItems.reduce((a,x)=>a+(+x.t||0),0);
+    const totVal=num($('rcTot').value);
+    const diff=totVal>0?totVal-sum:0;
+    $('rcSumMsg').innerHTML=draftItems.length
+      ?`Suma: <b>${cop(sum)}</b>${totVal>0&&Math.abs(diff)>50?` <span class="t-amb">(dif. ${cop(diff)})</span>`:(totVal>0?' <span class="t-ok">✓</span>':'')}`
+      :'Sin productos aún';
+    box.innerHTML=draftItems.map((it,idx)=>`
+      <div style="display:grid;grid-template-columns:minmax(0,1.6fr) 58px 54px 86px 32px;gap:5px;align-items:center">
+        <input data-rci="${idx}" data-rck="n" value="${esc(it.n)}" placeholder="Producto" style="min-height:36px;padding:0 8px;font-size:13px">
+        <input data-rci="${idx}" data-rck="q" inputmode="decimal" value="${String(it.q??1).replace('.',',')}" title="Cantidad" style="min-height:36px;padding:0 6px;font-size:13px">
+        <input data-rci="${idx}" data-rck="u" value="${esc(it.u||'UND')}" title="Unidad (UND/KG)" style="min-height:36px;padding:0 6px;font-size:12px;text-transform:uppercase">
+        <input data-rci="${idx}" data-rck="t" inputmode="numeric" value="${it.t?cop(it.t):''}" placeholder="$Total" title="Total línea" style="min-height:36px;padding:0 6px;font-size:13px;text-align:right">
+        <button class="btn xs" type="button" data-rcdel="${idx}" style="padding:0;min-height:34px">✕</button>
+      </div>`).join('');
+  }
+  renderDraftItems();
+
+  $('rcItemsBox').addEventListener('change',e=>{
+    const inp=e.target;if(inp.dataset.rci===undefined)return;
+    const it=draftItems[+inp.dataset.rci],k=inp.dataset.rck;if(!it)return;
+    if(k==='n')it.n=inp.value.trim();
+    else if(k==='u')it.u=(inp.value.trim()||'UND').toUpperCase();
+    else if(k==='q'){it.q=dec(inp.value)||1;if(it.t>0)it.pu=Math.round(it.t/it.q)}
+    else if(k==='t'){it.t=num(inp.value);it.pu=it.q>0?Math.round(it.t/it.q):it.t;inp.value=it.t?cop(it.t):''}
+    renderDraftItems();
+  });
+  $('rcItemsBox').addEventListener('click',e=>{
+    const b=e.target.closest('[data-rcdel]');if(!b)return;
+    draftItems.splice(+b.dataset.rcdel,1);renderDraftItems();
+  });
+  $('rcAddRow').addEventListener('click',()=>{
+    draftItems.push({n:'',q:1,u:'UND',pu:0,t:0});renderDraftItems();
+    const last=$('rcItemsBox').querySelector(`input[data-rci="${draftItems.length-1}"][data-rck="n"]`);
+    if(last)last.focus();
+  });
+  $('rcTot').addEventListener('blur',()=>{const v=num($('rcTot').value);if(v)$('rcTot').value=cop(v);renderDraftItems()});
+  $('rcAlsoMov')?.addEventListener('change',e=>{$('rcMovAccWrap').hidden=!e.target.checked});
+  $('rcDelBtn')?.addEventListener('click',()=>{
+    S.mercado=S.mercado.filter(x=>x!==existing);closeDlg();renderAll();save();toast('Factura eliminada');
+  });
+  $('rcSaveGem')?.addEventListener('click',()=>{
+    const k=($('rcGemKey').value||'').trim();
+    try{if(k)localStorage.setItem(LS_GEMINI_KEY,k);else localStorage.removeItem(LS_GEMINI_KEY)}catch(e){}
+    $('rcStatus').textContent=k?'Clave Gemini guardada ✓ · sube tu foto para lectura IA.':'Clave eliminada · se usará el lector OCR integrado.';
+  });
+  $('rcFile')?.addEventListener('change',async e=>{
+    const file=e.target.files?.[0];if(!file)return;
+    const st=$('rcStatus'),imgEl=$('rcPreview');
+    try{
+      st.textContent='Preparando foto…';
+      const dataUrl=await compressImageToDataUrl(file);
+      imgEl.src=dataUrl;imgEl.hidden=false;
+      const gKey=(()=>{try{return(localStorage.getItem(LS_GEMINI_KEY)||'').trim()}catch(err){return''}})();
+      let res;
+      if(gKey){
+        st.textContent='Leyendo factura con IA Gemini…';
+        res=await readReceiptWithGemini(dataUrl,gKey);
+      }else{
+        res=await readReceiptWithOCR(dataUrl,msg=>{st.textContent=msg});
+      }
+      if(res.tienda&&!$('rcTienda').value)$('rcTienda').value=res.tienda;
+      if(res.fecha)$('rcFecha').value=res.fecha;
+      if(res.total>0)$('rcTot').value=cop(res.total);
+      if(res.desc>0)$('rcDesc').value=cop(res.desc);
+      if(res.items.length){
+        draftItems=res.items;renderDraftItems();
+        st.textContent=`✓ Leídos ${res.items.length} productos. Revisa y corrige si hace falta antes de guardar.`;
+      }else{
+        st.textContent='No se detectaron líneas claras (foto doblada o borrosa). Puedes agregar los productos abajo o activar clave IA Gemini gratis.';
+      }
+    }catch(err){
+      st.textContent='Error leyendo foto: '+(err?.message||err);
+    }
+    e.target.value='';
+  });
+}
+
 /* ---------- Modal de Registro de Movimiento + Ajustes + Navegación ---------- */
 function updateFuelPreview(){
   const prevEl=$('fFuelPrev');if(!prevEl)return;
@@ -3340,7 +3991,7 @@ $('themeBtn').addEventListener('click',()=>{
 });
 
 /* Navegación global y delegación de eventos */
-const VIEWS=['inicio','bolsas','cuentas','tarjetas','deudas','gasolina','estadisticas','patrimonio'];
+const VIEWS=['inicio','bolsas','cuentas','tarjetas','deudas','gasolina','mercado','estadisticas','patrimonio'];
 function setView(forced){
   const h=typeof forced==='string'?forced.replace(/^#/,''):location.hash.slice(1);
   view=VIEWS.includes(h)?h:'inicio';
@@ -3359,6 +4010,7 @@ function renderAll(){
   else if(view==='tarjetas')renderTarjetas(R);
   else if(view==='deudas')renderDeudas();
   else if(view==='gasolina')renderGasolina();
+  else if(view==='mercado')renderMercado();
   else if(view==='estadisticas')renderEstrategias(R);
   else if(view==='patrimonio')renderPatrimonio(R);
 }
@@ -3384,6 +4036,11 @@ document.addEventListener('click',e=>{
   if(e.target.id==='editMetaBtn'){metaDialog();return}
   if(e.target.id==='loadMonthBtn'){monthHistDialog();return}
   if(e.target.id==='newFuelBtn'||e.target.closest('[data-newfuel]')){openEntryModal('gasto','','cg');return}
+  if(e.target.id==='newReceiptBtn'||e.target.closest('[data-newreceipt]')){receiptDialog(null);return}
+  const erc=e.target.closest('[data-editrc]');if(erc){receiptDialog(erc.dataset.editrc);return}
+  const mks=e.target.closest('[data-mkstore]');if(mks){mkStore=mks.dataset.mkstore;renderMercado();return}
+  if(e.target.id==='mkToggleChk'){mkChecklistMode=!mkChecklistMode;renderMercado();return}
+  if(e.target.id==='mkClearChk'){setMkChecks({});renderMercado();toast('Lista reiniciada');return}
   const ac=e.target.closest('[data-ac]');if(ac){acId=ac.dataset.ac;renderAll();return}
   const acs=e.target.closest('[data-acscope]');if(acs){acScope=acs.dataset.acscope;renderAll();return}
   const acn=e.target.closest('[data-acnew]');if(acn){openEntryModal(acn.dataset.acnew,acId);return}
@@ -3408,6 +4065,8 @@ document.addEventListener('click',e=>{
 
 document.addEventListener('change',e=>{
   if(e.target.id==='acPendChk'){acOnlyPend=e.target.checked;renderAll();return}
+  const mkc=e.target.closest('[data-mkchk]');
+  if(mkc){const ch=getMkChecks();if(mkc.checked)ch[mkc.dataset.mkchk]=1;else delete ch[mkc.dataset.mkchk];setMkChecks(ch);renderMercado();return}
   const cb=e.target.closest('[data-acok]');
   if(cb){const m=S.mov.find(x=>x.id===cb.dataset.acok);if(m){if(cb.checked)m.ok=1;else delete m.ok;save();if(acOnlyPend)renderAll()}}
 });
